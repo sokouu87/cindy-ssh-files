@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>个人 SSH 接入向导</title>
+  <link rel="stylesheet" href="panel.css">
+  <script src="panel.js" defer></script>
+</head>
+<body>
+  <main>
+    <header>
+      <div class="headings"><h1>SSH 接入向导</h1><span id="badge">本机检查中</span></div>
+      <nav aria-label="选择角色">
+        <button id="join" data-act="join" aria-pressed="true">我来接入</button>
+        <button id="invite" data-act="invite" aria-pressed="false">邀请朋友</button>
+      </nav>
+    </header>
+    <ol id="steps" aria-label="进度"></ol>
+    <section id="sheet" aria-labelledby="title">
+      <div id="content"><h2 id="title">正在检查本机进度…</h2></div>
+      <div id="alert" role="alert" hidden></div>
+    </section>
+    <footer>
+      <span id="safety">密钥和登录码只由本人在官方窗口输入。</span>
+      <button class="link" data-act="refresh" id="refresh">重新检测</button>
+    </footer>
+    <div id="toast" role="status" aria-live="polite" hidden></div>
+  </main>
+</body>
+</html>

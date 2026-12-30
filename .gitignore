@@ -1,0 +1,15 @@
+/dist/
+__pycache__/
+*.py[cod]
+*.cindy
+*.zip
+*.log
+.env
+.env.*
+*.key
+*.p12
+*.pem
+*.pub
+.ssh/
+.cindy-ssh-files/
+node_modules/

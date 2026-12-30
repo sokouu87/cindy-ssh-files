@@ -1,0 +1,15 @@
+{
+  "name": "cindy-ssh-files",
+  "interface": {
+    "displayName": "个人 SSH · 本机文件"
+  },
+  "plugins": [
+    {
+      "name": "personal-ssh-files",
+      "source": {
+        "source": "local",
+        "path": "./plugins/personal-ssh-files"
+      }
+    }
+  ]
+}

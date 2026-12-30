@@ -1,0 +1,35 @@
+{
+  "schemaVersion": 3,
+  "id": "personal-ssh-files",
+  "name": "个人 SSH · 本机文件",
+  "version": "1.3.0",
+  "minCindyVersion": "0.1.216",
+  "description": "本人登录远端 Claude，本机选项目和额外文件夹。支持读取、搜索和容量统计。编辑、新建逐次确认。对话、路径和工具结果可能发往远端。",
+  "launch": "resident",
+  "entry": "main.js",
+  "node": {
+    "entry": "node/status.cjs",
+    "protocol": "json-rpc-stdio",
+    "entries": [
+      "node/agent.cjs"
+    ]
+  },
+  "harnesses": [
+    {
+      "id": "personal-files",
+      "name": "个人 SSH · 本机文件",
+      "description": "选择本机项目和默认权限。使用个人 SSH 连接，不启用终端。",
+      "protocol": "acp",
+      "entry": "node/agent.cjs"
+    }
+  ],
+  "panel": {
+    "position": "tab",
+    "html": "panel.html",
+    "title": "个人 SSH 向导"
+  },
+  "pick": true,
+  "settingsHtml": "settings.html",
+  "githubRelease": "sokouu87/cindy-ssh-files",
+  "releaseNotes": "在「使用 → 我来接入 → 文件夹授权」选择额外目录，可随时撤销。新增目录默认只读，可改为逐次审批后编辑。支持本机统计文件夹容量。终端仍关闭。已接入用户可沿用原连接。"
+}
