@@ -164,7 +164,7 @@ async function local(name,args,ctx){
     case 'lookup_tools':return bridge.discover(args.find,signal);
     case 'call_tool':{
       const tool=bridge.get(args.id);if(!tool)throw new Notice('未找到该 Cindy 工具。');
-      return tool.link.invoke(tool.name,args.arguments,signal);
+      return tool.link.invoke(tool.name,args.arguments,signal,secrets);
     }
     default:throw new Notice('本轮未开放该工具。');
   }

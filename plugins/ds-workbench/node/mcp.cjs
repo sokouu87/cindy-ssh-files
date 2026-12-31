@@ -1,6 +1,6 @@
 'use strict';
 const {randomUUID}=require('node:crypto');
-const {Notice,clip,sensitive}=require('./common.cjs');
+const {Notice,clip,sensitive,sensitiveReason,contactOnly}=require('./common.cjs');
 
 // Accept only loopback bridges attached to the current task by Cindy.
 // No URL, auth header, session token or arbitrary remote connection from a prompt.
@@ -71,10 +71,34 @@ function connect(server,request=fetch){
     }
     return tools;
   }
-  async function invoke(name,args,signal){
+  async function invoke(name,args,signal,secrets=[]){
     const res=await rpc('tools/call',{name,arguments:args},signal);
     const text=res.content?.filter(t=>t.type==='text').map(t=>t.text).join('\n')||JSON.stringify(res.structuredContent||{})||'';
-    if(sensitive(text,quiet))throw new Notice('工具结果包含敏感内容，已停止发送。');
+    const protectedValues=[...quiet,...secrets];
+    const reason=sensitiveReason(text,protectedValues);
+    if(reason){
+      const read=server.name==='cindy_browser'&&name==='call_tool'&&args?.name==='browser'&&args.args?.action==='read';
+      const stop=why=>{throw new Notice((read?'网页读取':'Cindy 工具')+'结果包含敏感内容（'+why+'），已暂停，未转交模型。');};
+      if(!read||res.isError||!contactOnly(reason))stop(reason);
+      let body;
+      try{body=JSON.parse(text);}catch{stop(reason);}
+      if(body?.ok!==true||body.action!=='read'||!Array.isArray(body.pages)||!body.pages.length)stop(reason);
+      // 仅分离 Cindy 明确返回的独立页面。受限页连同标题、地址和其他字段一起丢弃。
+      const skipped=[];
+      const pages=body.pages.map((page,i)=>{
+        if(page?.ok!==true||typeof page.text!=='string')stop(reason);
+        const why=sensitiveReason(page.text,protectedValues)||sensitiveReason(JSON.stringify(page),protectedValues);
+        if(!why)return page;
+        if(!contactOnly(why))stop(why);
+        const note='第 '+(i+1)+' 页（'+why+'）';
+        skipped.push(note);
+        return {ok:false,skipped:true,note};
+      });
+      if(!skipped.length)stop(reason);
+      const clean=JSON.stringify({action:'read',pages});
+      if(sensitive(clean,protectedValues))stop(reason);
+      return {ok:skipped.length<pages.length,text:clean,skipped};
+    }
     return {ok:!res.isError,text};
   }
   return {server:server.name,list,invoke};

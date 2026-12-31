@@ -92,20 +92,22 @@ function clip(text,max=12000){
   if(buf.length<=max)return buf.toString();
   return buf.subarray(0,Math.max(0,max-40)).toString('utf8').replace(/\ufffd$/,'')+'\n…（超出上限，已截断）';
 }
-const sensitivePattern=/(?:-----BEGIN (?:[A-Z ]*PRIVATE KEY|OPENSSH)|\b(?:sk-(?:ant-|proj-)?[a-z0-9_-]{15,}|gh[pousr]_[a-z0-9_]{15,}|github_pat_[a-z0-9_]{15,}|AKIA[A-Z0-9]{16}|xox[baprs]-[a-z0-9-]{12,})|(?:^|\s)(?:authorization\s*:\s*|bearer\s+)[a-z0-9_.:\/+-]{6,}|(?:^|\n)\s*(?:set-cookie|cookie)\s*:|(?:password|passwd|private_key|secret|api[_-]?key|access[_-]?token|refresh[_-]?token|口令|密码|令牌)["']?\s*[:=]\s*["']?[^\s"'<>]{5,}|https?:\/\/[^\s\/@]+:[^\s\/@]+@|(?<email>[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,})|(?<phone>(?:^|[^\d])1[3-9]\d{9}(?!\d))|\beyJ[a-z0-9_-]{10,}\.[a-z0-9_-]{6,}\.[a-z0-9_-]{6,})/im;
+const sensitivePattern=/(?:-----BEGIN (?:[A-Z ]*PRIVATE KEY|OPENSSH)|\b(?:sk-(?:ant-|proj-)?[a-z0-9_-]{15,}|gh[pousr]_[a-z0-9_]{15,}|github_pat_[a-z0-9_]{15,}|AKIA[A-Z0-9]{16}|xox[baprs]-[a-z0-9-]{12,})|(?:^|\s)(?:authorization\s*:\s*|bearer\s+)[a-z0-9_.:\/+-]{6,}|(?:^|\n)\s*(?:set-cookie|cookie)\s*:|(?:password|passwd|private_key|secret|api[_-]?key|access[_-]?token|refresh[_-]?token|口令|密码|令牌)["']?\s*[:=]\s*["']?[^\s"'<>]{5,}|https?:\/\/[^\s\/@]+:[^\s\/@]+@|\beyJ[a-z0-9_-]{10,}\.[a-z0-9_-]{6,}\.[a-z0-9_-]{6,})/im;
+const contactPattern=/(?<email>[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,})|(?<phone>(?:^|[^\d])1[3-9]\d{9}(?!\d))/i;
+const contactOnly=reason=>reason==='邮箱地址'||reason==='疑似手机号的 11 位数字';
 const privateText=/(?:(?<invite>\bDS6\.[\w-]{32,}|\bCINDY-(?:INVITE|OK)\s+)|(?:^|\s)ssh-ed25519\s+AAAA|(?:^|[\s'"=\\/])(?:\.env(?:\.\w+)?|\.ssh|id_(?:rsa|ed25519)|\.netrc|\.npmrc|\.aws|\.gnupg)(?:$|[\s'"/\\])|(?:\b(?:SECRET|TOKEN|PASSWORD|PASSWD|API[_-]?KEY)\b|(?:api|client|access|refresh)[_-]?(?:secret|token|key)|密码|口令|验证码|密钥|令牌)["']?\s*(?::|：|=|是)\s*["']?[^\s"'<>]{4,}|(?<identity>(?:^|[^\w])(?:\d{17}[\dxX])(?:[^\w]|$))|-----BEGIN (?!PUBLIC KEY)|\b(?:internal only|confidential|do not share)\b|不得外传|禁止外传|内部机密|涉及隐私)/i;
 // 只返回固定类别，避免把命中值、路径或上下文放进任务记录。
 function sensitiveReason(v,secrets=[]){
   if(secrets.some(s=>s&&s.length>8&&v.includes(s)))return '凭据';
-  const hit=sensitivePattern.exec(v)||privateText.exec(v);
-  if(!hit)return '';
-  if(hit.groups.email)return '邮箱地址';
-  if(hit.groups.phone)return '疑似手机号的 11 位数字';
-  if(hit.groups.identity)return '疑似身份证号';
-  if(hit.groups.invite)return '接入邀请或配对信息';
-  return '凭据、私密路径或保密标记';
+  // 先检查整段高风险内容，避免前面的邮箱遮住后面的凭据。
+  const marked=privateText.exec(v);
+  if(marked?.groups.identity)return '疑似身份证号';
+  if(marked?.groups.invite)return '接入邀请或配对信息';
+  if(marked||sensitivePattern.test(v))return '凭据、私密路径或保密标记';
+  const hit=contactPattern.exec(v);
+  return !hit?'':hit.groups.email?'邮箱地址':'疑似手机号的 11 位数字';
 }
 const sensitive=(v,secrets)=>!!sensitiveReason(v,secrets);
 const privatePath=v=>/(?:^|[\\/])(?:\.env(?:\.[^\\/]*)?|\.ssh|\.gnupg|\.aws|\.cindy-ssh-files|\.npmrc|\.netrc|id_(?:ed25519|rsa)|.*\.(?:pem|p12|pfx|key)|Cindy-DS-Workbench|Cindy-Irvine-[^\\/]+)(?:$|[\\/])/i.test(v);
 function today(now=new Date()){return [now.getFullYear(),String(now.getMonth()+1).padStart(2,'0'),String(now.getDate()).padStart(2,'0')].join('-');}
-module.exports={Notice,MODELS,version,hash,root,brainOf,folderId,windowsEnv,winPS,seal,unseal,atomic,apiKey,saveKey,validKey,clip,sensitive,sensitiveReason,privatePath,today};
+module.exports={Notice,MODELS,version,hash,root,brainOf,folderId,windowsEnv,winPS,seal,unseal,atomic,apiKey,saveKey,validKey,clip,sensitive,sensitiveReason,contactOnly,privatePath,today};
