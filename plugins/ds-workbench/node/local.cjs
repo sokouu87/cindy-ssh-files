@@ -102,6 +102,7 @@ function resolveInside(project,relative='.',create=false){
 }
 function read(file,max=2*1024*1024){
   const st=fs.statSync(file);
+  if(st.isDirectory())throw new Notice('该路径是目录，请用 list_files 查看。');
   if(!st.isFile()||st.size>max)throw new Notice('请选择不超过 2 MiB 的文本文件。');
   const buf=fs.readFileSync(file);
   if(buf.includes(0))throw new Notice('无法读取二进制文件。');
@@ -182,12 +183,35 @@ function describe(name,args,bridge){
   const rawInput=args.path?{...args,file_path:args.path}:args;
   return {title,kind,rawInput};
 }
-function writeStamp(project,name,args){
+function fileChange(name,args,was){
+  if(name==='write_file'){
+    if(was!==null&&hash(was)!==args.sha256)throw new Notice('已有同名文件，请先读取、核对指纹后再覆盖。');
+    return allowedText(args.content,0);
+  }
+  if(was===null)throw new Notice('原文件不存在。');
+  const normalized=was.replace(/\r\n/g,'\n'),needle=allowedText(args.old_text).replace(/\r\n/g,'\n');
+  const pos=normalized.indexOf(needle);
+  if(pos<0||pos!==normalized.lastIndexOf(needle))throw new Notice('原文不唯一或已变化，请重读。');
+  // 只规范化匹配用的副本。映回原文后，按位置沿用命中段的换行，其他文本逐字保留。
+  let start=pos,end=pos+needle.length;
+  for(let i=was.indexOf('\r\n');i>=0&&i<end;i=was.indexOf('\r\n',i+2)){
+    if(i<start)start++;
+    end++;
+  }
+  const lineEnds=was.slice(start,end).match(/\r?\n/g)||[];
+  const fallback=lineEnds.at(-1)||was.slice(end).match(/\r?\n/)?.[0]||was.match(/\r?\n/)?.[0]||'\n';
+  let n=0;
+  const repl=allowedText(args.new_text,0).replace(/\r?\n/g,()=>lineEnds[n++]||fallback);
+  return was.slice(0,start)+repl+was.slice(end);
+}
+function writeStamp(project,name,args,preflight=false){
   if(!['edit_file','write_file','save_references'].includes(name))return '';
   const file=resolveInside(project,allowedText(args.path),true);
-  if(!fs.existsSync(file))return 'new';
+  const was=fs.existsSync(file)?read(file):null;
+  if(preflight&&name!=='save_references')fileChange(name,args,was);
+  if(was===null)return 'new';
   const stat=fs.statSync(file,{bigint:true});
-  return [stat.dev,stat.ino,stat.mtimeNs,hash(read(file))].join('/');
+  return [stat.dev,stat.ino,stat.mtimeNs,hash(was)].join('/');
 }
 async function local(name,args,ctx){
   const {project,signal,bridge,secrets}=ctx;
@@ -219,17 +243,7 @@ async function local(name,args,ctx){
         if(!additions.length)return ok('文档中已有所选 DOI，没有重复写入。');
         const nl=before.includes('\r\n')?'\r\n':'\n';
         content=(was?was+nl+nl:'')+additions.map(citation).join(nl)+nl;
-      }else if(name==='write_file'){
-        if(exists&&hash(was)!==args.sha256)throw new Notice('已有同名文件，请先读取、核对指纹后再覆盖。');
-        content=allowedText(args.content,0);
-      }else{
-        if(!exists)throw new Notice('原文件不存在。');
-        const newline=was.includes('\r\n')?'\r\n':'\n';
-        const needle=allowedText(args.old_text).replace(/\r?\n/g,newline);
-        const repl=allowedText(args.new_text,0).replace(/\r?\n/g,newline);
-        if(!was.includes(needle)||was.indexOf(needle)!==was.lastIndexOf(needle))throw new Notice('原文不唯一或已变化，请重读。');
-        content=was.replace(needle,()=>repl);
-      }
+      }else content=fileChange(name,args,was);
       const original=exists&&sensitiveReason(was,secrets);
       if(original&&!contactOnly(original))throw new Notice('原文件中检测到敏感信息，已暂停。');
       // 读到的是脱敏副本，整篇覆盖会丢失未展示的联系方式。仅允许修改其他原文。

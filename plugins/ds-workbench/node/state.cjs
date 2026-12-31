@@ -189,8 +189,13 @@ function state(dir=root()){
       if(allowMissing&&e.code==='ENOENT'&&/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(id))return null;
       throw e;
     }
-    const data=JSON.parse(await unseal(encrypted));
-    if(data.id!==id||data.project!==project.key||data.account!==account||!Array.isArray(data.history))throw new Notice('请用原项目和原账号继续任务。');
+    let data;
+    try{data=JSON.parse(await unseal(encrypted));}
+    catch(e){
+      if(e.code!=='UNSEAL_FAILED'&&!(e instanceof SyntaxError))throw e;
+      throw new Notice('会话存档已损坏或当前 Windows 用户无法解密，未覆盖原记录。');
+    }
+    if(data?.id!==id||data.project!==project.key||data.account!==account||!Array.isArray(data.history))throw new Notice('请用原项目和原账号继续任务。');
     return data;
   }
   async function usageReport(raw){

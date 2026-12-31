@@ -2,7 +2,7 @@
   "schemaVersion": 3,
   "id": "ds-workbench",
   "name": "DS 智能协作",
-  "version": "1.1.1",
+  "version": "1.1.2",
   "minCindyVersion": "0.1.216",
   "description": "用自己的 DeepSeek API 读写项目、运行终端和调用 Cindy 工具。内置个人 SSH 接入向导，支持 Claude Code 主导本机任务、联网调研和按需请 DS 协助。模型调用消耗相应额度。仅支持本人 Windows x64。",
   "launch": "resident",
@@ -30,5 +30,5 @@
     "title": "DS 智能协作",
     "html": "panel.html"
   },
-  "releaseNotes": "项目授权精简为 DS 主导或 CC 主导。只有一个已就绪连接时自动选中。可在任务开头写「用 Opus 5.6 检查项目」，个人 SSH 会核对实际型号，换系列按次审批，未核实不换模型重试。CC 仍可联网，DS 复核文献。保留旧授权和「只用 DS」。"
+  "releaseNotes": "混合换行文件可以局部编辑，文件不存在、路径为目录或缺少指纹时提前提示。区分拒绝操作、撤权和文件变化。保存模型选择，修复会话恢复和段落分隔。咨询成功后，文件路径错误和只读查询失败可以在当前轮纠正。"
 }

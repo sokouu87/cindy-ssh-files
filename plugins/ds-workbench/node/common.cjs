@@ -40,7 +40,7 @@ function privateCall(operation,input='',retry=true){
   const scripts={
     read:"[Console]::Write([Environment]::GetEnvironmentVariable('DEEPSEEK_API_KEY','User'))",
     seal:'$b=[Convert]::FromBase64String([Console]::In.ReadToEnd());[Console]::Write([Convert]::ToBase64String([Security.Cryptography.ProtectedData]::Protect($b,$null,[Security.Cryptography.DataProtectionScope]::CurrentUser)))',
-    open:'$b=[Convert]::FromBase64String([Console]::In.ReadToEnd());[Console]::Write([Convert]::ToBase64String([Security.Cryptography.ProtectedData]::Unprotect($b,$null,[Security.Cryptography.DataProtectionScope]::CurrentUser)))'
+    open:'try{$b=[Convert]::FromBase64String([Console]::In.ReadToEnd());[Console]::Write([Convert]::ToBase64String([Security.Cryptography.ProtectedData]::Unprotect($b,$null,[Security.Cryptography.DataProtectionScope]::CurrentUser)))}catch{exit 65}'
   };
   if(process.platform!=='win32'||!Object.hasOwn(scripts,operation))throw new Notice('仅支持 Windows 桌面版。');
   return new Promise((resolve,reject)=>{
@@ -55,7 +55,9 @@ function privateCall(operation,input='',retry=true){
         setTimeout(()=>resolve(privateCall(operation,input,false)),250);
         return;
       }
-      reject(new Notice('Windows 本人凭据存储暂不可用。'));
+      const error=new Notice('Windows 本人凭据存储暂不可用。');
+      if(operation==='open'&&err.code===65&&!err.killed)error.code='UNSEAL_FAILED';
+      reject(error);
     });
     child.stdin.on('error',()=>{}); child.stdin.end(input);
   });

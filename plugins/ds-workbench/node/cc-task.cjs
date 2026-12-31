@@ -82,7 +82,7 @@ function context({session,io,deps,mode,approved,progress,mask,start,notify,statu
     const tc=start({...desc,title:'Claude Code · '+desc.title});
     try{
       const action=['write_file','edit_file','terminal','call_tool'].includes(name);
-      const stamp=writeStamp(project,name,args);
+      const stamp=writeStamp(project,name,args,true);
       if(action){
         await approve(tc,signal);
         if(stamp!==writeStamp(project,name,args)){progress.refused=true;throw new Notice('等待批准时文件已变化，本次未写入。');}
@@ -102,7 +102,9 @@ function context({session,io,deps,mode,approved,progress,mask,start,notify,statu
       notify(tc.toolCallId,result.ok?'completed':'failed',text);
       return {ok:result.ok,text};
     }catch(e){
-      const note=statusError(e);notify(tc.toolCallId,'failed',note);check(signal);
+      const note=statusError(e);notify(tc.toolCallId,'failed',note);
+      if(progress.refused&&e instanceof Notice)throw e;
+      check(signal);
       if(/敏感|私密|授权已变更/.test(note)||(e instanceof PathIssue&&e.code!=='PATH_FORMAT'))throw e;
       if(progress.pending&&(!(e instanceof Notice)||!['write_file','edit_file'].includes(name)))throw e;
       progress.pending=false;

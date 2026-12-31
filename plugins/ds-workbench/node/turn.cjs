@@ -383,7 +383,7 @@ async function execute(session,params,io,deps,progress){
     // 本批查询的结果要到下一次模型调用才可见，不能预猜编号直接写入。
     const knownPapers=literature?new Map(papers):null;
     let reassess=false;
-    if(response.message.content&&(!requested||asked))speak('\n\n');
+    if(response.message.content&&(!requested||asked)){speak('\n\n');answerText+='\n\n';}
     for(const call of response.calls){
       signal.throwIfAborted();
       const name=call.function.name;
@@ -458,7 +458,7 @@ async function execute(session,params,io,deps,progress){
           tc=start(describe(name,args,bridge));
           if(action){
             if(session.mode==='plan'||plan)throw new Notice('当前为计划模式，已停止修改。');
-            const epoch=session.permissions,stamp=writeStamp(project,name,args);
+            const epoch=session.permissions,stamp=writeStamp(project,name,args,true);
             if(!await permission(tc)||epoch!==session.permissions||session.mode==='plan'){
               progress.refused=blocked=true;throw new Notice('Cindy 未批准这次操作或权限已变更，本轮已停止。');
             }
@@ -470,7 +470,7 @@ async function execute(session,params,io,deps,progress){
             blocked=true;throw new Notice('项目授权已变更，本次调研操作未执行。');
           }
           notify(tc.toolCallId,'in_progress','正在本机执行。');
-          if(action)progress.pending=true;
+          if(action&&name!=='lookup_papers')progress.pending=true;
           result=await (deps.local||local)(name,args,{project,signal,bridge,secrets,skipContacts:allowSkip,papers,request:deps.crossref});
           if(action)progress.pending=false;
           if(name==='terminal'){
@@ -480,7 +480,7 @@ async function execute(session,params,io,deps,progress){
           if(result.ok&&(['edit_file','write_file'].includes(name)||result.written)){
             progress.writes++;
             const file=args.path.split(/[\\/]/).at(-1);
-            if(progress.files.size<3&&/^[\w.\-\u4e00-\u9fff]{1,80}$/.test(file)&&!privatePath(file)&&!sensitive(file,secrets))progress.files.add(file);
+            if(progress.files.size<3&&/^[\w.\- ()（）\u4e00-\u9fff]{1,80}$/.test(file)&&!privatePath(file)&&!sensitive(file,secrets))progress.files.add(file);
           }
           signal.throwIfAborted();
           if(result.ok&&(['edit_file','write_file'].includes(name)||result.written))wroteFile=true;
@@ -511,7 +511,7 @@ async function execute(session,params,io,deps,progress){
         if(tc)notify(tc.toolCallId,'failed',note);
         const pathIssue=err instanceof PathIssue;
         if(signal.aborted||blocked||(pathIssue?err.code==='PRIVATE_PATH':
-          /敏感|私密|授权已变更|结果未知|未重发/.test(note)||(requested&&asked)))throw err;
+          /敏感|私密|授权已变更|结果未知|未重发/.test(note)||(requested&&asked&&(!advice?.ok||(progress.pending&&name!=='lookup_papers')))))throw err;
         result={ok:false,text:note,...(pathIssue?{code:err.code,executed:false}:{})};
       }
       if(result.ok)progress.done++;else progress.failed++;

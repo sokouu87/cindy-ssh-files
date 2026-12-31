@@ -67,6 +67,8 @@ async function handle(x){
       const saved=restoring?await historyDb.loadSession(p.sessionId,project,account,{allowMissing:true}):null;
       const s={id:restoring?p.sessionId:randomUUID(),missingHistory:restoring&&!saved,project,account,key,db,historyDb,history:saved?.history||[],model:saved?.model||MODELS[0].id,
         solo:saved?.solo===true,permissions:0,mode:'default',bridge:bridge(p.mcpServers)};
+      if(!restoring)await historyDb.saveSession(s,{createOnly:true});
+      if(phase!=='opening')return fail('任务已经关闭。');
       session=s;phase='open';
       if(method==='session/load'){
         for(const entry of s.history)update(s.id,{sessionUpdate:entry.role==='user'?'user_message_chunk':'agent_message_chunk',content:{type:'text',text:entry.content}});
@@ -75,6 +77,17 @@ async function handle(x){
     }
     if(!session||phase!=='open'||p.sessionId!==session.id)return fail('会话未打开。',-32002);
     const s=session;
+    const modelWrite=method==='session/set_model'||(method==='session/set_config_option'&&p.configId==='model');
+    if(method==='session/cancel'||method==='session/close')s.cancelEpoch=(s.cancelEpoch||0)+1;
+    // 保持切换模型、提问和关闭的接收顺序。模式切换、权限失效和取消必须立即生效。
+    if(method==='session/close'||method==='session/prompt'||modelWrite){
+      const epoch=s.cancelEpoch;
+      while(s.savingModel){
+        try{await s.savingModel;}catch(e){if(method==='session/prompt')throw e;}
+        if(session!==s||phase!=='open')return fail('会话已关闭。',-32002);
+        if(method==='session/prompt'&&s.cancelEpoch!==epoch)return reply({stopReason:'cancelled'});
+      }
+    }
     if(method==='session/cancel'||method==='session/close'){
       active?.abort();cancelPermissions();
       if(method==='session/close'){phase='ready';session=null;}
@@ -88,8 +101,13 @@ async function handle(x){
       const value=p.value??p.modelId??p.modeId;
       if(key==='mode'&&modes.some(m=>m.id===value)){
         if(value!==s.mode){s.permissions++;cancelPermissions();s.mode=value;}
-      }else if(key==='model'&&MODELS.some(m=>m.id===value)&&!active)s.model=value;
-      else return fail('请在空闲时选择可用模型或模式。');
+      }else if(key==='model'&&MODELS.some(m=>m.id===value)&&!active){
+        if(value!==s.model&&!s.missingHistory){
+          s.savingModel=s.historyDb.saveSession({...s,model:value});
+          try{await s.savingModel;}finally{s.savingModel=null;}
+        }
+        s.model=value;
+      }else return fail('请在空闲时选择可用模型或模式。');
       return reply(method==='session/set_config_option'?{configOptions:config(s)}:{});
     }
     if(method!=='session/prompt')return fail('未支持此操作。',-32601);
