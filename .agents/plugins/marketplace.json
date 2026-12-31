@@ -1,7 +1,7 @@
 {
   "name": "cindy-ssh-files",
   "interface": {
-    "displayName": "个人 SSH · 本机文件"
+    "displayName": "个人 SSH · DS 智能协作与本机文件"
   },
   "plugins": [
     {
@@ -9,6 +9,13 @@
       "source": {
         "source": "local",
         "path": "./plugins/personal-ssh-files"
+      }
+    },
+    {
+      "name": "ds-workbench",
+      "source": {
+        "source": "local",
+        "path": "./plugins/ds-workbench"
       }
     }
   ]

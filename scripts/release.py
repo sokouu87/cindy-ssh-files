@@ -22,7 +22,12 @@ PREFIX = "plugins/" + PLUGIN + "/"
 MANIFEST = PREFIX + "ghost.json"
 MARKET = ".agents/plugins/marketplace.json"
 FILES = "scripts/plugin-files.txt"
-PUBLIC = {MARKET, FILES, "scripts/release.py", "Publish.cmd", "New-PC.cmd",
+DS = "ds-workbench"
+DS_PREFIX = "plugins/" + DS + "/"
+DS_FILES = "scripts/ds-files.txt"
+DS_MANIFEST = DS_PREFIX + "ghost.json"
+DS_TAG = DS + "-v"
+PUBLIC = {MARKET, FILES, DS_FILES, "scripts/release.py", "Publish.cmd", "New-PC.cmd",
           "PUBLISH.md", "README.md", "LICENSE", "LICENSE-GPL-3.0",
           ".gitattributes", ".gitignore", "tests/folder-usage.test.mjs", "tests/access.test.mjs"}
 GIT = ["git", "-c", "credential.helper=", "-c", "credential.helper=!gh auth git-credential"]
@@ -74,8 +79,8 @@ def audit(name, data):
     require("\0" not in body and not PRIVATE.search(body), "疑似个人数据或非文本内容，请本地检查 " + name)
 
 
-def expected_names():
-    plugin_files = safe_file(FILES).decode("utf-8").splitlines()
+def listed_plugin(prefix, inventory):
+    plugin_files = safe_file(inventory).decode("utf-8").splitlines()
     require(0 < len(plugin_files) == len(set(s.casefold() for s in plugin_files)) <= 2048,
             "插件文件数或文件重名异常")
     for name in plugin_files:
@@ -85,9 +90,14 @@ def expected_names():
         require(not re.search(r"(?:^|/)(?:active|owner|connection|link|credentials|secrets?)\.json$"
                               r"|\.(?:pem|key|p12|pfx|pub|exe|zip|log|bak|cindy)$", name, re.I),
                 "不能发布配置或私人文件 " + name)
-    declared = PUBLIC | {PREFIX + name for name in plugin_files}
-    actual = {p.relative_to(ROOT).as_posix() for p in (ROOT / PREFIX).rglob("*") if p.is_file()}
-    require(actual == (declared - PUBLIC), "插件目录和清单不一致，请人工检查新增、遗漏或多余文件。")
+    declared = {prefix + name for name in plugin_files}
+    actual = {p.relative_to(ROOT).as_posix() for p in (ROOT / prefix).rglob("*") if p.is_file()}
+    require(actual == declared, "插件目录和清单不一致，请人工检查新增、遗漏或多余文件。")
+    return declared
+
+
+def expected_names():
+    declared = PUBLIC | listed_plugin(PREFIX, FILES) | listed_plugin(DS_PREFIX, DS_FILES)
     visible = set(git("ls-files", "--cached", "--others", "--exclude-standard", "-z").rstrip("\0").split("\0"))
     require(visible == declared, "Git 文件和发布清单不一致，请运行 git status --short --untracked-files=all。")
     return declared
@@ -122,7 +132,7 @@ def verify_deps(files):
     require(len(bundles) == 105 and {p for p in files if p.endswith(".tgz")} == bundles, "发现额外压缩包")
 
 
-def check(files):
+def check(files, ds=False):
     for p, b in files.items():
         if not p.endswith(".tgz"):
             audit(p, b)
@@ -134,21 +144,34 @@ def check(files):
     for name in [entry["entry"], entry["settingsHtml"], entry["node"]["entry"], entry["panel"]["html"],
                  *entry["node"]["entries"], *(h["entry"] for h in entry["harnesses"])]:
         require(PREFIX + name in files, "缺少插件入口 " + name)
+    other = json.loads(files[DS_MANIFEST])
+    require(other["id"] == DS and VERSION.fullmatch(other["version"]) and other.get("pick") is True
+            and other["releaseNotes"].strip() and "githubRelease" not in other,
+            "DS 插件身份、版本、目录授权或更新源错误")
+    for name in [other["entry"], other["settingsHtml"], other["node"]["entry"], other["panel"]["html"],
+                 *other["node"]["entries"], *(h["entry"] for h in other["harnesses"])]:
+        require(DS_PREFIX + name in files, "缺少 DS 入口 " + name)
     market = json.loads(files[MARKET])
     require(market["name"] == REPO.split("/")[-1] and market["plugins"] ==
-            [{"name": PLUGIN, "source": {"source": "local", "path": "./" + PREFIX.rstrip("/")}}],
+            [{"name": p, "source": {"source": "local", "path": "./plugins/" + p}} for p in (PLUGIN, DS)],
             "市场插件路径发生变化")
     verify_deps(files)
-    return entry
+    return other if ds else entry
 
 
-def archive(files):
+def archive(files, ds=False):
     buf = io.BytesIO()
-    names = sorted([p for p in files if p.startswith(PREFIX)], key=lambda p: (p != MANIFEST, p))
+    prefix = DS_PREFIX if ds else PREFIX
+    if ds:
+        names = [prefix + p for p in files[DS_FILES].decode("utf-8").splitlines()]
+        require(names[0] == DS_MANIFEST and set(names) == {p for p in files if p.startswith(prefix)},
+                "DS 安装包与清单不匹配")
+    else:
+        names = sorted([p for p in files if p.startswith(prefix)], key=lambda p: (p != MANIFEST, p))
     require(sum(len(files[n]) for n in names) < 256*1024*1024, "插件解包体积超出上限")
     with zipfile.ZipFile(buf, "w") as out:
         for path in names:
-            name = path[len(PREFIX):]
+            name = path[len(prefix):]
             z = zipfile.ZipInfo(name, (2020, 1, 1, 0, 0, 0))
             z.create_system = 3
             z.external_attr = 0o100644 << 16
@@ -157,15 +180,15 @@ def archive(files):
     require(buf.tell() < 128*1024*1024, "压缩包超出 Cindy 上限")
     with zipfile.ZipFile(buf) as result:
         require(len(result.namelist()) == len(names) and
-                all(result.read(n[len(PREFIX):]) == files[n] for n in names), "压缩包回读不匹配")
+                all(result.read(n[len(prefix):]) == files[n] for n in names), "压缩包回读不匹配")
     return buf.getvalue()
 
 
-def write_artifact(blob, version):
+def write_artifact(blob, version, ds=False):
     dist = ROOT / "dist"
     dist.mkdir(exist_ok=True)
     require(dist.resolve() == dist and not dist.is_symlink(), "输出目录异常")
-    target = dist / f"{PLUGIN}-{version}.cindy"
+    target = dist / f"{DS if ds else PLUGIN}-{version}.cindy"
     if target.exists():
         require(safe_file("dist/" + target.name) == blob, "已有同版本的不同构建，请保留旧包并改用新版本。")
     else:
@@ -205,29 +228,37 @@ def number(v):
     return tuple(map(int, v.split(".")))
 
 
-def verify_history(head, refs, version):
+def verify_history(head, refs, version, ds=False):
     branch = refs.get("refs/heads/main")
-    tag = refs.get("refs/tags/v" + version)
+    tag_base = "refs/tags/" + (DS_TAG if ds else "v")
+    tag = refs.get(tag_base + version)
     require(not tag or tag == head, "已有不同的同名发布标签")
     for ref in refs:
-        if ref.startswith("refs/tags/v") and VERSION.fullmatch(ref[11:]):
-            require(number(ref[11:]) <= number(version), "不能发布旧版本")
+        if ref.startswith(tag_base) and VERSION.fullmatch(ref[len(tag_base):]):
+            require(number(ref[len(tag_base):]) <= number(version), "不能发布旧版本")
     if not branch:
         require(not refs and git("rev-list", "--count", head) == "1", "首次发布仅允许一个脱敏提交")
     elif branch != head:
         require(git("rev-list", "--parents", "-n", "1", head) == head + " " + branch,
                 "只允许在远端主分支之上发布一个已检查的提交")
-        old = json.loads(git("show", branch + ":" + MANIFEST))
-        require(number(old["version"]) < number(version), "发布版本必须递增")
+        other = PREFIX if ds else DS_PREFIX
+        require(not git("diff", "--name-only", branch, head, "--", other),
+                "单次发布不能同时修改另一个插件")
+        manifest = DS_MANIFEST if ds else MANIFEST
+        if git("ls-tree", "--name-only", branch, "--", manifest):
+            old = json.loads(git("show", branch + ":" + manifest))
+            require(number(old["version"]) < number(version), "发布版本必须递增")
+        else:
+            require(ds and not any(r.startswith(tag_base) for r in refs), "缺少上一版清单")
 
 
-def publish(files, asset, sha, entry):
+def publish(files, asset, sha, entry, ds=False):
     head = committed(files)
     refs = destination()
     version = entry["version"]
-    verify_history(head, refs, version)
-    tag = "v" + version
-    require(asset.read_bytes() == archive(files), "发布前包内容有变化")
+    verify_history(head, refs, version, ds)
+    tag = (DS_TAG if ds else "v") + version
+    require(asset.read_bytes() == archive(files, ds), "发布前包内容有变化")
     git("push", "--atomic", "origin", head + ":refs/heads/main", head + ":refs/tags/" + tag)
     ref = "repos/" + REPO
     require(gh("api", ref + "/commits/main", "--jq", ".sha") == head, "请复核远端主分支")
@@ -238,11 +269,12 @@ def publish(files, asset, sha, entry):
     notes += "。以下文件供手动安装。\n\nSHA-256  " + sha
     if release is None:
         gh("release", "create", tag, str(asset), "--repo", REPO, "--verify-tag",
-           "--title", entry["name"] + " " + version, "--notes", notes)
+           "--title", entry["name"] + " " + version, "--notes", notes,
+           *(["--prerelease", "--latest=false"] if ds else []))
     elif not release["assets"] and not release["draft"]:
         gh("release", "upload", tag, str(asset), "--repo", REPO)
     r = json.loads(gh("api", ref + "/releases/tags/" + tag))
-    require(not r["draft"] and not r["prerelease"] and len(r["assets"]) == 1, "请核对 Release 的状态与附件")
+    require(not r["draft"] and r["prerelease"] is ds and len(r["assets"]) == 1, "请核对 Release 的状态与附件")
     a = r["assets"][0]
     require(a["name"] == asset.name and a["size"] == asset.stat().st_size, "远端附件名或长度不匹配")
     if a.get("digest"):
@@ -270,12 +302,14 @@ def propose(files, new_version, notes):
 
 def main():
     parser = argparse.ArgumentParser()
+    parser.add_argument("--ds", action="store_true", help="打包或发布 DS 智能协作试用版")
     group = parser.add_mutually_exclusive_group()
     group.add_argument("--publish", action="store_true", help="发布当前已提交版本或核对同版发布")
     group.add_argument("--next", action="store_true", help="交互式检查、升级版本、提交并发布")
     args = parser.parse_args()
+    require(not (args.ds and args.next), "DS 请单独修改版本、测试并提交，再用 --ds --publish 发布")
     current = {p: safe_file(p) for p in sorted(expected_names())}
-    entry = check(current)
+    entry = check(current, args.ds)
     files = current
     if args.next:
         require(destination().get("refs/heads/main") == git("rev-parse", "HEAD"), "请先核对远端与本机主分支")
@@ -288,7 +322,7 @@ def main():
         entry = check(files)
         print(git("status", "--short", "--untracked-files=all") or "没有其他文件改动")
         print("将同时更新 ghost.json 和 CHANGES.md。")
-    blob = archive(files)
+    blob = archive(files, args.ds)
     sha = hashlib.sha256(blob).hexdigest()
     print(f"PASS  {len(files)} 个公开文件，105 个随包依赖校验通过。版本 {entry['version']}，包长 {len(blob)}。")
     print("SHA-256", sha)
@@ -306,10 +340,10 @@ def main():
         git("-c", "core.whitespace=cr-at-eol", "diff", "--cached", "--check")
         git("-c", "user.name=" + OWNER, "-c", "user.email=" + OWNER + "@users.noreply.github.com",
             "commit", "-m", "Release " + entry["version"])
-    asset = write_artifact(blob, entry["version"])
+    asset = write_artifact(blob, entry["version"], args.ds)
     print(asset, flush=True)
     if args.next or args.publish:
-        publish(files, asset, sha, entry)
+        publish(files, asset, sha, entry, args.ds)
 
 
 if __name__ == "__main__":

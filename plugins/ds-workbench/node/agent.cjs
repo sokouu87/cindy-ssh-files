@@ -1,0 +1,115 @@
+'use strict';
+const readline=require('node:readline'),path=require('node:path'),fs=require('node:fs');
+const {randomUUID}=require('node:crypto');
+const {Notice,MODELS,version,folderId,apiKey,hash}=require('./common.cjs');
+const {turn,statusError}=require('./turn.cjs');
+const {bridge}=require('./mcp.cjs');
+const {state}=require('./state.cjs');
+const argv=process.argv.slice(2);
+const idx=argv.indexOf('--cindy-account-dir');
+const accountDir=idx<0?undefined:argv[idx+1];
+if(idx>=0&&(!accountDir||!path.isAbsolute(accountDir)||!fs.existsSync(accountDir)||!fs.statSync(accountDir).isDirectory())){
+  process.stderr.write('DS 账号目录不可用。请重新关联此账号。\n');process.exit(1);
+}
+const remote=argv.some(arg=>['--cindy-remote-workspace','--cindy-guest-workspace','--cindy-host-tools-only'].includes(arg));
+const modes=[{id:'default',name:'逐项确认'},{id:'auto',name:'自动审批'},{id:'plan',name:'只读计划'}];
+function config(s){
+  const select=(id,name,currentValue,options)=>({id,name,category:id,type:'select',currentValue,options:options.map(x=>({value:x.id,name:x.name}))});
+  return [select('model','模型',s.model,MODELS),select('mode','模式',s.mode,modes)];
+}
+let phase='start',session=null,active=null;
+const pending=new Map();
+function emit(msg){if(!process.stdout.destroyed)process.stdout.write(JSON.stringify({jsonrpc:'2.0',...msg})+'\n');}
+function update(sessionId,update){emit({method:'session/update',params:{sessionId,update}});}
+function cancelPermissions(){for(const finish of [...pending.values()])finish(false);}
+function permission(s,signal,toolCall){
+  if(signal.aborted||s.mode==='plan')return Promise.resolve(false);
+  const id='perm-'+randomUUID(),epoch=s.permissions;
+  return new Promise(resolve=>{
+    const onCancel=()=>finish(false);
+    function finish(yes){
+      pending.delete(id);signal.removeEventListener('abort',onCancel);clearTimeout(timer);
+      resolve(yes&&epoch===s.permissions&&s.mode!=='plan'&&!signal.aborted);
+    }
+    const timer=setTimeout(onCancel,600000);
+    signal.addEventListener('abort',onCancel,{once:true});
+    pending.set(id,finish);
+    emit({id,method:'session/request_permission',params:{sessionId:s.id,toolCall,options:[
+      {optionId:'allow-once',kind:'allow_once',name:'允许本次'},{optionId:'reject-once',kind:'reject_once',name:'拒绝'}
+    ]}});
+  });
+}
+async function handle(x){
+  if(!x||x.jsonrpc!=='2.0')return;
+  const {method,id,params:p={}}=x;
+  if(method===undefined){
+    const out=x.result?.outcome;
+    pending.get(id)?.(!x.error&&out?.outcome==='selected'&&out.optionId==='allow-once');return;
+  }
+  const reply=result=>{if(id!=null)emit({id,result});};
+  const fail=(message,code=-32602)=>{if(id!=null)emit({id,error:{code,message}});};
+  try{
+    if(method==='initialize'&&phase==='start'){
+      if(remote||process.platform!=='win32')return fail('此版本仅开放给 Windows 本人桌面任务。');
+      phase='ready';
+      return reply({protocolVersion:1,agentCapabilities:{loadSession:true,sessionCapabilities:{close:{},resume:{}},
+        promptCapabilities:{image:false,audio:false,embeddedContext:false},mcpCapabilities:{http:true,sse:false}},
+        authMethods:[],agentInfo:{name:'ds-workbench',title:'DS 智能协作',version}});
+    }
+    if(['session/new','session/load','session/resume'].includes(method)){
+      if(phase!=='ready'||p._meta?.cindy?.hostToolsOnly||p._meta?.cindy?.actor?.kind&&p._meta.cindy.actor.kind!=='owner')return fail('请新建本人本机项目任务。');
+      phase='opening';
+      const project=folderId(p.cwd),key=await apiKey(accountDir);
+      if(!key){phase='ready';return fail('请在「DS 智能协作」供应商设置添加 DeepSeek API Key，或配置当前用户的 DEEPSEEK_API_KEY。',-32000);}
+      if(phase!=='opening')return fail('任务已经关闭。');
+      const account=hash(key),db=state(),historyDb=accountDir?state(path.join(accountDir,'ds-history')):db;
+      const saved=method==='session/new'?null:await historyDb.loadSession(p.sessionId,project,account);
+      const s={id:saved?.id||randomUUID(),project,account,key,db,historyDb,history:saved?.history||[],model:saved?.model||MODELS[0].id,
+        permissions:0,mode:'default',bridge:bridge(p.mcpServers)};
+      session=s;phase='open';
+      if(method==='session/load'){
+        for(const entry of s.history)update(s.id,{sessionUpdate:entry.role==='user'?'user_message_chunk':'agent_message_chunk',content:{type:'text',text:entry.content}});
+      }
+      return reply({sessionId:s.id,configOptions:config(s),models:{currentModelId:s.model,availableModels:MODELS.map(m=>({modelId:m.id,name:m.name}))},modes:{currentModeId:s.mode,availableModes:modes}});
+    }
+    if(!session||phase!=='open'||p.sessionId!==session.id)return fail('会话未打开。',-32002);
+    const s=session;
+    if(method==='session/cancel'||method==='session/close'){
+      active?.abort();cancelPermissions();
+      if(method==='session/close'){phase='ready';session=null;}
+      return reply({});
+    }
+    if(method==='_cindy/invalidateSessionPermissions'){
+      s.permissions++;cancelPermissions();if(p.planMode===true)s.mode='plan';return reply({});
+    }
+    if(['session/set_config_option','session/set_model','session/set_mode'].includes(method)){
+      const key=method==='session/set_model'?'model':method==='session/set_mode'?'mode':p.configId;
+      const value=p.value??p.modelId??p.modeId;
+      if(key==='mode'&&modes.some(m=>m.id===value)){
+        if(value!==s.mode){s.permissions++;cancelPermissions();s.mode=value;}
+      }else if(key==='model'&&MODELS.some(m=>m.id===value)&&!active)s.model=value;
+      else return fail('请在空闲时选择可用模型或模式。');
+      return reply(method==='session/set_config_option'?{configOptions:config(s)}:{});
+    }
+    if(method!=='session/prompt')return fail('未支持此操作。',-32601);
+    if(active)return fail('请等待上一轮结束。');
+    const controller=new AbortController();active=controller;
+    const signal=controller.signal;
+    const send=data=>{if(!signal.aborted&&session===s)update(s.id,data);};
+    try{
+      const result=await turn(s,p,{send,signal,permission:tool=>permission(s,signal,tool)});
+      return reply(signal.aborted?{stopReason:'cancelled'}:result);
+    }catch(e){
+      if(signal.aborted)return reply({stopReason:'cancelled'});
+      send({sessionUpdate:'agent_message_chunk',content:{type:'text',text:'\n\n'+statusError(e)}});
+      return reply({stopReason:'end_turn'});
+    }finally{if(active===controller)active=null;}
+  }catch(e){
+    if(phase==='opening')phase='ready';
+    return fail(statusError(e),-32603);
+  }
+}
+const lines=readline.createInterface({input:process.stdin,crlfDelay:Infinity});
+lines.on('line',line=>{try{void handle(JSON.parse(line));}catch{emit({id:null,error:{code:-32700,message:'无法识别 ACP 消息。'}});}});
+lines.on('close',()=>{phase='closed';active?.abort();cancelPermissions();});
+process.stdout.on('error',()=>{active?.abort();cancelPermissions();process.exitCode=1;});

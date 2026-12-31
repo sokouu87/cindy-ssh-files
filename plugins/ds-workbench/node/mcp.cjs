@@ -1,0 +1,106 @@
+'use strict';
+const {randomUUID}=require('node:crypto');
+const {Notice,clip,sensitive}=require('./common.cjs');
+
+// Accept only loopback bridges attached to the current task by Cindy.
+// No URL, auth header, session token or arbitrary remote connection from a prompt.
+function connect(server,request=fetch){
+  let url;try{url=new URL(server.url);}catch{return null;}
+  if(server.type!=='http'||!['http:','https:'].includes(url.protocol)||url.username||url.password||
+    !['localhost','127.0.0.1','[::1]'].includes(url.hostname)||!server.name)return null;
+  const fixed=new Headers();
+  for(const h of server.headers||[]){
+    if(!h.name||typeof h.value!=='string'||/^(?:host|connection|content-length|transfer-encoding|accept|content-type|mcp-session-id)$/i.test(h.name))return null;
+    fixed.set(h.name,h.value);
+  }
+  const quiet=[...fixed.values(),url.href,url.search].filter(x=>x.length>8);
+  for(const x of [...quiet])if(/^Bearer /i.test(x))quiet.push(x.slice(7));
+  let session,version='2025-06-18',ready=false;
+  async function rpc(method,params,signal,notification=false){
+    const id=randomUUID(),headers=new Headers(fixed);
+    headers.set('Accept','application/json, text/event-stream');
+    headers.set('Content-Type','application/json');
+    if(ready||session){headers.set('MCP-Protocol-Version',version);if(session)headers.set('Mcp-Session-Id',session);}
+    const payload={jsonrpc:'2.0',method,params,...(notification?{}:{id})};
+    const response=await request(url,{method:'POST',headers,signal:AbortSignal.any([signal,AbortSignal.timeout(method==='tools/call'?180000:15000)]),redirect:'error',body:JSON.stringify(payload)});
+    if(!response.ok){await response.body?.cancel().catch(()=>{});throw new Notice('Cindy 工具连接不可用，请检查当前任务授权。');}
+    if(method==='initialize'){session=response.headers.get('Mcp-Session-Id');if(session)quiet.push(session);}
+    if(notification){await response.body?.cancel();return;}
+    if(!response.body)throw new Notice('工具返回为空。');
+    const stream=response.headers.get('Content-Type')?.includes('text/event-stream');
+    const decoder=new TextDecoder();let pending='',size=0;
+    const check=msg=>{
+      if(msg?.id!==id)return;
+      if(msg.error||!msg.result)throw new Notice('Cindy 工具拒绝请求或返回异常。');
+      return msg.result;
+    };
+    for await(const chunk of response.body){
+      size+=chunk.byteLength;
+      if(size>2*1024*1024)throw new Notice('工具返回超过 2 MiB，请缩小范围。');
+      pending+=decoder.decode(chunk,{stream:true});
+      if(!stream)continue;
+      pending=pending.replaceAll('\r\n','\n');
+      let nl;
+      while((nl=pending.indexOf('\n\n'))!==-1){
+        const data=pending.slice(0,nl).split('\n').filter(x=>x.startsWith('data:')).map(x=>x.slice(5).trimStart()).join('\n');
+        pending=pending.slice(nl+2);
+        if(!data)continue;
+        const result=check(JSON.parse(data));if(result)return result;
+      }
+    }
+    if(!stream){const result=check(JSON.parse(pending+decoder.decode()));if(result)return result;}
+    throw new Notice('工具返回不完整。');
+  }
+  async function list(signal){
+    if(!ready){
+      const cap=await rpc('initialize',{protocolVersion:version,capabilities:{},clientInfo:{name:'ds-workbench',version:require('../ghost.json').version}},signal);
+      if(!cap.protocolVersion||!cap.capabilities?.tools)throw new Notice('此连接没有开放工具。');
+      version=cap.protocolVersion;
+      await rpc('notifications/initialized',{},signal,true);
+      ready=true;
+    }
+    const tools=[];let cursor;
+    for(let i=0;i<12;i++){
+      const page=await rpc('tools/list',cursor?{cursor}:{},signal);
+      for(const t of page.tools||[]){
+        if(!t?.name||typeof t.name!=='string'||t.name.length>180)continue;
+        const info={name:t.name,description:clip(t.description||'',800),inputSchema:t.inputSchema||{type:'object'}};
+        if(!sensitive(JSON.stringify(info),quiet))tools.push(info);
+      }
+      cursor=page.nextCursor;if(!cursor)break;
+    }
+    return tools;
+  }
+  async function invoke(name,args,signal){
+    const res=await rpc('tools/call',{name,arguments:args},signal);
+    const text=res.content?.filter(t=>t.type==='text').map(t=>t.text).join('\n')||JSON.stringify(res.structuredContent||{})||'';
+    if(sensitive(text,quiet))throw new Notice('工具结果包含敏感内容，已停止发送。');
+    return {ok:!res.isError,text};
+  }
+  return {server:server.name,list,invoke};
+}
+function bridge(servers,request){
+  const links=(Array.isArray(servers)?servers:[]).map(x=>connect(x,request)).filter(Boolean);
+  const known=new Map();
+  let loaded=false,failures=0;
+  async function discover(find,signal){
+    if(!loaded){
+      const all=await Promise.allSettled(links.map(l=>l.list(signal)));
+      signal.throwIfAborted();failures=0;
+      for(let i=0;i<all.length;i++){
+        const a=all[i];if(a.status!=='fulfilled'){failures++;continue;}
+        for(const tool of a.value){
+          const id='t'+(known.size+1);
+          known.set(id,{...tool,id,link:links[i]});
+        }
+      }
+      loaded=known.size>0;
+    }
+    const query=String(find||'').toLowerCase();
+    const matches=[...known.values()].filter(t=>!query||[t.name,t.description,t.link.server,t.id].some(x=>String(x).toLowerCase().includes(query)));
+    const items=matches.slice(0,40).map(({id,name,description,link,inputSchema})=>({id,name,server:link.server,description,...(matches.length<=4||query===id?{inputSchema}:{})}));
+    return {ok:true,text:JSON.stringify({count:matches.length,unavailable:failures,items,note:'用 lookup_tools 输入精确编号查看参数结构。'})};
+  }
+  return {available:links.length>0,discover,get:id=>known.get(id)};
+}
+module.exports={connect,bridge};
