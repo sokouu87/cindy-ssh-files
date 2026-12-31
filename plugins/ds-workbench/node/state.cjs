@@ -117,7 +117,7 @@ function state(dir=root()){
       db.blockedInheritance??={};db.blockedInheritance[hash(name)]=true;
     }
   });
-  async function reserve(project,account,unique){
+  async function reserve(project,account,unique,model){
     return change(db=>{
       const p=resolveGrant(db,project,account).grant;
       if(!p)throw new Notice('该项目未授权或授权已变更。');
@@ -126,8 +126,9 @@ function state(dir=root()){
       if(!limitOK(p.limit))throw new Notice('项目每日上限无效，请重新确认项目授权。');
       if(p.limit!=='unlimited'&&rows.filter(r=>(r.budgetKey??r.project)===p.key).length>=p.limit)throw new Notice('今天的项目顾问预算已用完。');
       const job=randomUUID().replaceAll('-','');
-      db.ledger.push({project:project.key,budgetKey:p.key,job,day,ts:Date.now(),digest:unique,model:p.model,site:p.site,status:'reserved'});
-      return {job,rev:p.rev,model:p.model};
+      model??=p.model;
+      db.ledger.push({project:project.key,budgetKey:p.key,job,day,ts:Date.now(),digest:unique,model,site:p.site,status:'reserved'});
+      return {job,rev:p.rev,model};
     });
   }
   function add(db,day,provider,model,usage,site){

@@ -2,9 +2,16 @@
 const {Notice,sensitive,privatePath}=require('./common.cjs');
 const webNames=['WebSearch','WebFetch'];
 const limits={research:16,lead:36,plan:16};
-function cli(model,effort,cc){
+function cliModel(model,exact){
+  if(!['sonnet','opus','haiku'].includes(model))throw new Notice('不支持该模型。');
+  if(exact===undefined)return model;
+  const parts=typeof exact==='string'&&/^claude-(opus|sonnet|haiku)-[1-9]\d?(?:-\d{1,2})?$/.exec(exact);
+  if(!parts||parts[1]!==model)throw new Notice('模型版本无效。');
+  return exact;
+}
+function cli(model,effort,cc,exact){
   const plan=cc.mode==='plan',research=cc.mode==='research';
-  if(!Object.hasOwn(limits,cc.mode)||!['sonnet','opus','haiku'].includes(model)||!['high','medium','low'].includes(effort))throw new Notice('CC 参数无效。');
+  if(!Object.hasOwn(limits,cc.mode)||!['high','medium','low'].includes(effort))throw new Notice('CC 参数无效。');
   const role=research?
     'Lead the literature search. You MUST use WebSearch, then use WebFetch on primary sources when accessible. Do not use Crossref as your source. Return ONLY JSON: {"summary":"findings and limitations","papers":[{"title":"exact published title","year":2023,"doi":"10.xxxx/xxx","source":"exact https URL from a web result"}]}. List up to five relevant papers. Use real metadata only, no guesses. Empty papers if unavailable. DS verifies independently.':
     'You are Claude Code leading this task on the user Windows PC via the cindy tools. Work directly, verify outcomes, and finish in the user language. Read project instructions when relevant. Use ask_ds for a concrete obstacle you cannot solve locally, then check its advice yourself. Never delegate your whole task. '+
@@ -16,7 +23,7 @@ function cli(model,effort,cc){
     '--tools '+(plan?'""':'WebSearch,WebFetch'),
     '--settings \'{"permissions":{"ask":["WebSearch","WebFetch"]}}\'',
     research?'':'--allowedTools mcp__cindy --mcp-config \'{"mcpServers":{"cindy":{"type":"sdk","name":"cindy","alwaysLoad":true}}}\'',
-    '--max-turns '+limits[cc.mode]+' --model '+model+' --effort '+effort,
+    '--max-turns '+limits[cc.mode]+' --model '+cliModel(model,exact)+' --effort '+effort,
     "--system-prompt '"+prompt+"'"
   ].join(' ');
 }
@@ -33,7 +40,8 @@ function session(req,guard){
   const {cc}=req,ids=new Set(),calls=new Map(),sources=new Set();
   const table=new Map(cc.tools.map(({function:f})=>[f.name,{name:f.name,description:f.description,inputSchema:f.parameters}]));
   const web={searches:0,fetches:0,sources:[]};
-  let result,frames=0,initialized=false,fetched=false;
+  let result,frames=0,initialized=false,fetched=false,confirmed=false;
+  const mismatch=()=>{throw new Notice('未核实指定的 '+req.exact+'，CC 已停止。请核对工具记录，未重发。');};
   const wrong=()=>{throw new Notice('CC 工具协议或身份未通过校验，本轮已停止，未自动重试。');};
   function receipt(d){
     for(const block of d.message?.content||[]){
@@ -64,13 +72,19 @@ function session(req,guard){
     if(++frames>2500||result||!d||typeof d!=='object')wrong();
     if(d.type==='result'){
       if(!d.is_error&&!initialized)wrong();
+      if(req.exact&&!d.is_error&&!confirmed)mismatch();
       result=d;return {end:true};
     }
     if(d.type==='system'&&d.subtype==='init'){
       const names=new Set([...(cc.mode==='plan'?[]:webNames),...[...table.keys()].map(n=>'mcp__cindy__'+n)]);
+      if(req.exact&&d.model!==req.exact)mismatch();
       if(initialized||(req.model&&!String(d.model).toLowerCase().includes(req.model)))wrong();
       if(!Array.isArray(d.tools)||d.tools.some(n=>!names.has(n))||[...names].some(n=>!d.tools.includes(n)))wrong();
       initialized=true;
+    }
+    if(req.exact&&d.type==='assistant'&&!d.parent_tool_use_id&&!d.is_error){
+      if(!initialized||d.message?.model!==req.exact)mismatch();
+      confirmed=true;
     }
     if(d.type==='assistant'||d.type==='user')receipt(d);
     if(d.type!=='control_request')return;
@@ -80,6 +94,7 @@ function session(req,guard){
     const reply=response=>({type:'control_response',response:{subtype:'success',request_id:id,response}});
     if(q.subtype==='can_use_tool'){
       if(!initialized||cc.mode==='plan'||!webNames.includes(q.tool_name))wrong();
+      if(req.exact&&!confirmed)mismatch();
       await cc.approveWeb(q.tool_name,q.input,signal);
       guard();return reply({behavior:'allow',updatedInput:q.input});
     }
@@ -92,6 +107,7 @@ function session(req,guard){
       case 'tools/list':answer={tools:[...table.values()]};break;
       case 'tools/call':{
         if(!initialized||!table.has(m.params?.name))wrong();
+        if(req.exact&&!confirmed)mismatch();
         const t=await cc.execute(m.params.name,m.params.arguments??{},signal);
         guard();answer={content:[{type:'text',text:t.text}],isError:!t.ok};break;
       }
@@ -102,4 +118,4 @@ function session(req,guard){
   return {body:JSON.stringify({type:'user',message:{role:'user',content:req.text},parent_tool_use_id:null,session_id:''})+'\n',
     exchange,web,limit:limits[cc.mode],get result(){return result;},get fetched(){return fetched;}};
 }
-module.exports={cli,session,publicURL};
+module.exports={cli,cliModel,session,publicURL};

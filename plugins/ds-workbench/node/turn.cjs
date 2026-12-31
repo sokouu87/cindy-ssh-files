@@ -130,7 +130,7 @@ async function execute(session,params,io,deps,progress){
   const checkGrant=scoped&&!flags.off&&(!session.solo||flags.explicitly||text==='顾问状态');
   const auth=checkGrant&&!session.missingHistory&&(db.inspectGrant?db.inspectGrant(project,account):{grant:db.valid(project,account)});
   const approved=auth?.grant,lead=approved?.ccRole==='lead';
-  const identity=lead?'本项目由 Claude Code（'+approved.model+'）主导，遇阻可向 '+modelLabel(session)+' 求助。':
+  const identity=lead?'本项目由 Claude Code（'+(flags.target?.exact||flags.target?.family||approved.model)+'）主导，遇阻可向 '+modelLabel(session)+' 求助。':
     '当前对话由 '+modelLabel(session)+' 负责。'+(approved?.ccRole==='research'?'文献调研由 CC 联网。':'Claude 只可按授权提供文字建议。');
   const speak=content=>send({sessionUpdate:'agent_message_chunk',content:{type:'text',text:content}});
   const workspace=projectInfo(project);
@@ -178,6 +178,13 @@ async function execute(session,params,io,deps,progress){
   if(flags.solo)session.solo=true;
   const missing=(auth?.issue||'当前项目还没授权给 Claude。')+'请在「DS 智能协作 → 项目授权」核对项目目录、DeepSeek 账号和顾问连接。';
   const requested=flags.explicitly;
+  const target=scoped?flags.target:undefined;
+  if(target?.error)throw new Notice(target.error);
+  const selected=target?.exact||target?.family||approved?.model;
+  if(target&&!target.body){
+    speak('已识别 '+selected+'。请把任务写在同一条消息里，例如「用 '+selected+' 检查项目」。未更改项目默认模型，未调用模型。');
+    return {stopReason:'end_turn'};
+  }
   const handoff='检测到交接或额外上下文，本轮不咨询 Claude。请在下一轮单独发送「先问 Claude，…」，或发送「顾问状态」检查项目授权。';
   const plan=session.mode==='plan',decide=tracker(),evidence=new Map();
   if(scoped&&text==='顾问状态'){
@@ -185,9 +192,9 @@ async function execute(session,params,io,deps,progress){
     const budget=row&&(row.limit==='unlimited'?'今日已用 '+row.used+' 次，项目不限次。':
       '今日已用 '+row.used+'/'+row.limit+' 次。'+(row.used>=row.limit?'今日项目预算已用完。':''));
     const scope=(approved?.inherited?'继承上级目录授权，与上级共用额度。':approved?.includeSubdirs?'授权包含子目录，共用额度。':'')+
-      (approved?.literature?'文献调研自动路由已开启。':'文献调研自动路由关闭。');
+      (approved?.ccRole==='research'?'旧授权仅在文献检索时允许 CC 联网。':approved?.literature&&!lead?'沿用原有自动调研授权。':'');
     speak(workspace.label+'。'+identity+(session.solo?'本会话已暂停自动咨询，发送「恢复协作」可恢复。':'')+(approved?'项目已授权 '+(approved.site==='irvine'?'尔湾':'个人 SSH')+' · '+approved.model+'。'+scope+(budget||'')+
-      (lead?'普通任务直接由 CC 处理，文献由 DS 复核，发送「只用 DS」可跳过 CC。':'DS 按需咨询，想指定时请单独发送「先问 Claude，…」。')+'未测试连通性或主控放行。':
+      (lead?'普通任务直接由 CC 处理，遇阻可请 DS 协助。发送「只用 DS」可跳过 CC。':'DS 按需咨询，想指定时请单独发送「先问 Claude，…」。')+'未测试连通性或主控放行。':
       missing)+
       (session.lastAdvice?'\n上一轮'+session.lastAdvice:'')+'\n本次仅查本机，未调用模型。');
     return {stopReason:'end_turn'};
@@ -196,19 +203,19 @@ async function execute(session,params,io,deps,progress){
     !approved?'没有有效的项目授权。':'DS 未发起咨询。普通任务默认由 DS 完成。';
   if(requested&&!approved)throw new Notice(scoped?workspace.label+'。'+missing+'本轮未发出，确认后重发问题。只用 DS 可直接继续。':handoff);
   const researchGrant=scoped&&!plan&&literatureTask(text)&&(approved||db.valid(project,account));
-  const literature=researchGrant?.literature===true;
+  const literature=!!researchGrant&&(researchGrant.literature===true||requested);
   const ccResearch=literature&&(lead||approved?.ccRole==='research');
-  const topic=requested&&(!lead||literature)?advisorQuestion(text):text;
+  const topic=requested&&(!lead||literature)?advisorQuestion(text):target?mask(target.body):text;
   // 只传本轮研究问题，去掉单独的本机写入步骤。历史、文件和工具结果不自动带给顾问。
   const researchTopic=literature?topic.replace(/[，,。；;\n]\s*(?:再|然后|并|最后|请|只)*(?:由\s*(?:DS|DeepSeek)|把.{0,30}(?:写入|保存到)|写入|保存到|追加到|输出到)[\s\S]*$/i,'').trim():'';
   if(literature&&approved&&/^(?:请|帮我|请帮我)?(?:给出?|提供|做(?:一下)?)?\s*(?:检索式(?:和|及|、)候选文献|文献调研)[。！!，,\s]*$/.test(researchTopic)){
     session.lastAdvice='没有明确研究主题，未咨询。';
-    speak('请在本轮写明研究主题或 DOI，例如「调研植物夜间呼吸与热浪的文献，核实后写入参考文献.md」。没有把旧对话转给顾问，未使用咨询额度。');
+    speak((target?'已识别 '+selected+'。':'')+'请在本轮写明研究主题或 DOI。没有把旧对话转给顾问，未使用咨询额度。');
     return {stopReason:'end_turn'};
   }
   const papers=new Map();
-  if(ccResearch)speak('Claude Code（'+approved.model+'）联网检索 → DS 复核 Crossref 登记。只有本轮题名、年份和 DOI 匹配的文献可追加。\n\n');
-  else if(literature)speak('文献调研 · '+(approved?'先问已授权的 Claude（'+approved.model+'），再由 DS':'只用 DS')+'查询 Crossref。仅以本轮登记信息生成引用。\n\n');
+  if(ccResearch)speak('请求 Claude Code（'+selected+'）联网检索 → DS 复核 Crossref 登记。只有本轮题名、年份和 DOI 匹配的文献可追加。\n\n');
+  else if(literature)speak('文献调研 · '+(approved?'先问已授权的 Claude（'+selected+'），再由 DS':'只用 DS')+'查询 Crossref。仅以本轮登记信息生成引用。\n\n');
   if(!scoped)speak(handoff+'\n\n');
   if(/你是(?:什么|哪个)模型|当前模型|模型身份/.test(current))speak(identity+'\n\n');
   if(flags.solo)speak('本会话已停止自动咨询。单独发送「恢复协作」可恢复。\n\n');
@@ -220,26 +227,38 @@ async function execute(session,params,io,deps,progress){
   const notify=(id,status,note)=>send({sessionUpdate:'tool_call_update',toolCallId:id,status,content:[{type:'content',content:{type:'text',text:clip(note,2500)}}]});
   const start=desc=>{const toolCallId=randomUUID();const tc={toolCallId,status:'pending',...desc};send({sessionUpdate:'tool_call',...tc});return tc;};
   const totals=progress.totals;
-  let checks,findings;
+  // One approval for this turn only. Changing the model never changes the project's role.
+  const approveModel=async(model,effort)=>{
+    if(plan||session.mode==='plan')throw new Notice('只读计划模式下不能批准切换模型。未调用 Claude。');
+    const epoch=session.permissions;
+    const tc=start({kind:'think',title:'仅本轮从 '+approved.model+' 改用 '+model+' · '+effort+'，共用项目额度',
+      rawInput:{project:workspace.label,from:approved.model,model,effort,role:approved.ccRole||'text'}});
+    const ok=await permission(tc)&&epoch===session.permissions&&db.valid(project,account)?.rev===approved.rev;
+    notify(tc.toolCallId,ok?'completed':'failed',ok?'沿用本项目原有权限，不更改默认模型。':'未批准或授权已变更。');
+    if(!ok)progress.refused=true;
+    return ok;
+  };
+  let checks,findings,verifiedModel;
   if(lead||ccResearch){
     const mode=ccResearch?'research':plan?'plan':'lead';
-    if(!ccResearch)speak('Claude Code · '+approved.model+' 主导'+(plan?'（只读计划）':'')+'。'+(plan?'':'遇阻可向 DS 求助。')+'\n\n');
-    const material=ccResearch?researchTopic:ccTask.prompt(session,approved,text,mode);
+    if(!ccResearch)speak('请求 Claude Code · '+selected+' 主导'+(plan?'（只读计划）':'')+'。'+(plan?'':'遇阻可向 DS 求助。')+'\n\n');
+    const material=ccResearch?researchTopic:ccTask.prompt(session,approved,topic,mode);
     if(ccResearch&&(/(?:[a-z]:[\\/]|\\\\|\/(?:Users|home|root)\/)/i.test(material)||privatePath(material)))throw new Notice('请只提供公开研究主题或 DOI，去掉本机路径。');
     const cc=ccTask.context({session,io,deps,mode,approved,progress,mask,start,notify,statusError,allowSkip});
     cc.id=session.id;
     if(!ccResearch)progress.ccRev=approved.rev;
-    const tc=start({kind:'think',title:'Claude Code · '+(ccResearch?'联网检索':'主导任务'),rawInput:{model:approved.model,mode}});
+    const tc=start({kind:'think',title:'Claude Code · '+(ccResearch?'联网检索':'主导任务'),rawInput:{model:selected,mode}});
     cc.progress=msg=>notify(tc.toolCallId,'in_progress',msg);
     let reply;
     session.lastAdvice='CC 尚未取得最终回执。请核对工具记录，结果未知时不要直接重试。';
     try{
-      reply=await (deps.consult||consult)({db,project,account,expectedRev:approved.rev,question:material,
+      reply=await (deps.consult||consult)({db,project,account,expectedRev:approved.rev,target,approveModel,question:material,
         signal,secrets,transport:deps.transport,cc,progress:cc.progress});
       signal.throwIfAborted();
+      verifiedModel=reply.actualModel||reply.model;
       reply.text=mask(reply.text);
       if(sensitive(reply.text,secrets))throw new Notice('CC 回复含敏感信息，未转交。');
-      const info='CC · '+reply.model+' · '+reply.effort+' · 搜索取得结果 '+(reply.web?.searches||0)+' 次 · 读取网页 '+(reply.web?.fetches||0)+' 次';
+      const info='CC · '+verifiedModel+' · '+reply.effort+' · 搜索取得结果 '+(reply.web?.searches||0)+' 次 · 读取网页 '+(reply.web?.fetches||0)+' 次';
       session.lastAdvice=info+'。';
       notify(tc.toolCallId,'completed',info+' · 输入 '+reply.input+' · 输出 '+reply.output);
     }catch(err){
@@ -276,18 +295,20 @@ async function execute(session,params,io,deps,progress){
     asked=true;
     const ids=args.evidence_ids||[];
     if(!Array.isArray(ids)||ids.length>3||ids.some(x=>!evidence.has(x)))throw new Notice('证据必须来自本轮已查看的工具结果。');
-    const selected=ids.map(x=>x+' '+clip(evidence.get(x),1200)).join('\n');
-    const id=start({kind:'think',title:(approved.site==='irvine'?'尔湾':'个人 SSH')+' Claude · '+why,rawInput:{model:approved.model,evidence:ids}}).toolCallId;
+    const evidenceText=ids.map(x=>x+' '+clip(evidence.get(x),1200)).join('\n');
+    const id=start({kind:'think',title:(approved.site==='irvine'?'尔湾':'个人 SSH')+' Claude · '+why,rawInput:{model:selected,evidence:ids}}).toolCallId;
     session.lastAdvice='尝试咨询，未取得有效回执。请核对工具卡，结果未知时不要重发。';
     try{
       notify(id,'in_progress','正在核对项目授权、今日预算和顾问模型范围。');
-      const reply=await (deps.consult||consult)({db,project,account,expectedRev:approved.rev,question:args.question,evidence:selected,signal,secrets,transport:deps.transport,progress:msg=>notify(id,'in_progress',msg)});
+      const reply=await (deps.consult||consult)({db,project,account,expectedRev:approved.rev,target,approveModel,question:args.question,evidence:evidenceText,signal,secrets,transport:deps.transport,progress:msg=>notify(id,'in_progress',msg)});
       const a={...reply,text:mask(reply.text)};
       if(sensitive(a.text,secrets))throw new Notice('顾问回复中检测到敏感信息，已暂停转交。');
       signal.throwIfAborted();
-      notify(id,'completed',a.model+' · '+a.effort+' · 输入 '+a.input+' · 输出 '+a.output+'\n'+a.text);
-      advice={ok:true,source:'Claude',model:a.model,text:a.text};
-      session.lastAdvice='已收到 Claude 顾问回复。';
+      const used=a.actualModel||a.model;
+      notify(id,'completed',used+' · '+a.effort+' · 输入 '+a.input+' · 输出 '+a.output+'\n'+a.text);
+      advice={ok:true,source:'Claude',model:used,text:a.text};
+      session.lastAdvice='已收到 Claude 顾问回复。实际模型 '+used+'。';
+      if(target)speak('Claude 回执 · '+used+'。\n\n');
       return advice;
      }catch(err){
       const note=statusError(err);
@@ -315,7 +336,7 @@ async function execute(session,params,io,deps,progress){
   }
   if(ccResearch){
     asked=true;
-    advice={ok:true,source:'Claude Code + Crossref',model:approved.model,checks,findings};
+    advice={ok:true,source:'Claude Code + Crossref',model:verifiedModel,checks,findings};
     const call={type:'function',id:randomUUID(),function:{name:'verify_papers',arguments:'{}'}};
     messages.push({role:'assistant',content:null,tool_calls:[call]},{role:'tool',tool_call_id:call.id,content:JSON.stringify(advice)});
   }else if(literature&&approved)await requestedReply(requested?'按你指定，文献调研':'文献调研自动咨询');

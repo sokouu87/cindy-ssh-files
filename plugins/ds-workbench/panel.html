@@ -24,7 +24,7 @@
     <p class="small" id="dsText">推理经过 DeepSeek API。文件操作、PowerShell 和本轮授权的工具在本机运行。</p>
   </article>
   <article><div class="spread"><h2>Claude Code 协作</h2><span class="badge" id="grantCount">按项目授权</span></div>
-    <p>个人 SSH 支持 CC 主导本机任务，遇阻向 DS 求助。文献由 CC 检索，DS 核对。</p>
+    <p>个人 SSH 支持 CC 主导，遇阻向 DS 求助。可在任务开头点名模型，或说「只用 DS」。</p>
     <div class="item"><div><b>个人 SSH</b><p id="sshState">检查配对中…</p></div><button data-tab="ssh">接入或复查</button></div>
     <div class="item"><div><b>尔湾 · 已有终端</b><p id="oldState">检查安装中…</p></div><button data-action="old">检测目录</button></div>
     <p class="small" id="last"></p>
@@ -81,23 +81,22 @@
   </div>
 </section>
 <section id="grant" hidden>
-  <article><h2>项目分工与授权</h2><p>选择项目根目录和 Claude 的角色。原授权保持不变，重新确认后生效。</p>
+  <article><h2>项目分工与授权</h2><p>选择项目和主导模型。旧项目沿用原授权，重新确认后才变更。</p>
     <label for="account">DeepSeek 账号</label><select id="account"></select>
-    <label for="site">顾问连接</label><select id="site"><option value="irvine">尔湾 · 旧终端</option><option value="ssh">个人 SSH · 本机配对</option></select>
+    <div id="siteChoice"><label for="site">Claude 连接</label><select id="site"><option value="irvine">尔湾 · 旧终端</option><option value="ssh">个人 SSH · 本机配对</option></select></div>
     <div class="row"><button data-action="check" id="loadModels">检查顾问连接</button></div>
     <p id="linkNote" class="small">读取模型目录或核验登录不会向 Claude 提问。</p>
-    <div class="inputs"><label>顾问模型<select id="model" disabled></select></label><label>每天最多几次<input type="number" id="limit" min="1" max="100" step="1" value="5"></label></div>
+    <div class="inputs"><label>默认 Claude<select id="model" disabled></select></label><label>每天最多几次<input type="number" id="limit" min="1" max="100" step="1" value="5"></label></div>
     <label class="tick"><input type="checkbox" id="unlimited">每日不限次，仍计入 Claude 订阅用量</label>
     <label class="tick"><input type="checkbox" id="includeSubdirs">包含子目录，与本项目共用每日额度</label>
     <p class="small">勾选后，当前和今后新增的子项目可向同一顾问发送必要片段。单独授权的子项目沿用自己的设置，已撤销的项目不会自动继承。</p>
     <div id="ccOptions" hidden>
-      <label for="ccRole">Claude 角色</label>
-      <select id="ccRole"><option value="text">文字顾问 · DS 主导</option><option value="research">CC 联网调研 · 日常用 DS</option><option value="lead">CC 主导 · 遇阻请 DS 协助</option></select>
+      <label for="ccRole">谁来主导</label>
+      <select id="ccRole"><option value="text">DS 主导</option><option value="lead">CC 主导</option></select>
       <p class="small" id="ccScope"></p>
     </div>
-    <label class="tick"><input type="checkbox" id="literature">文献调研自动路由</label>
-    <p class="small">文字顾问给候选。选 CC 联网或主导后自动启用，CC 自行搜索并读取网页，DS 用 Crossref 复核。仅向 Crossref 提交公开检索词或 DOI。说「只用 DS」可跳过顾问。</p>
-    <p class="small">每轮至多启动一次 Claude 会话。文字顾问的问题和证据合计不超过 8 KiB。联系方式自动脱敏，高风险内容暂停。检测不会覆盖所有机密，敏感项目请保留未授权状态。</p>
+    <p class="small" id="modelTip"></p>
+    <p class="small">每轮最多启动一次 Claude 会话。联系方式会脱敏，仍请避免授权敏感项目。</p>
     <button data-action="pick" id="pick" disabled>选择项目文件夹</button>
     <div id="consent" hidden><p id="choice" class="mono"></p><p id="policy"></p>
     <div class="row"><button class="primary" data-action="grant">确认授权此项目</button><button data-action="cancelGrant">取消</button></div>

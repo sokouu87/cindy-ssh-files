@@ -1,7 +1,7 @@
 'use strict';
 const $=id=>document.getElementById(id);
 const bus=new BroadcastChannel('ds-workbench-v2'),pending=new Map();
-let current='desk',pairState={},preview=null,hostPin='',choice=null,checked='',timer,noticeTimer;
+let irvineReady=false,current='desk',pairState={},preview=null,hostPin='',choice=null,checked='',timer,noticeTimer;
 const shown=(id,yes=true)=>{$(id).hidden=!yes;};
 const set=(id,v)=>{$(id).textContent=v;};
 const names={other:'其他模型',sonnet:'Sonnet',haiku:'Haiku',opus:'Opus',fable:'Fable'};
@@ -61,31 +61,29 @@ function usage(data){
   for(const p of projects){
     const b=document.createElement('button');b.textContent='撤销';b.dataset.action='revoke';b.dataset.key=p.key;
     const count=p.limit==='unlimited'?p.used+' 次 · 每日不限次':p.used+' / '+p.limit+' 次';
-    row(list,p.name,routeName(p.site)+' · '+names[p.model]+(p.ccRole==='lead'?' · CC 主导':p.ccRole==='research'?' · CC 联网调研':'')+' · 今日 '+count+' · '+(p.includeSubdirs?'包含子目录，共用额度':'仅此目录')+(p.literature?' · 文献调研自动路由':''),b);
+    row(list,p.name,routeName(p.site)+' · '+names[p.model]+(p.ccRole==='lead'?' · CC 主导':p.ccRole==='research'?' · DS 主导，CC 仅联网查文献':p.literature?' · DS 主导，保留原调研授权':' · DS 主导')+' · 今日 '+count+' · '+(p.includeSubdirs?'包含子目录，共用额度':'仅此目录'),b);
   }
   set('last',last?'上次咨询 · '+routeName(last.site)+' · '+new Date(last.ts).toLocaleString('zh-CN')+' · '+
     (last.status==='ok'?'收到回复':last.code==='LOGIN_REQUIRED'?'登录已过期，请在新机接入中重新登录本人 Claude':last.code==='DENIED'?'请求被拒绝，请检查 Claude 登录和终端的模型权限':last.status==='not-sent'?'未发送':last.status==='reserved'?'等待回执':'结果未知，未重发'):'');
 }
 function clearChoice(){choice=null;shown('consent',false);}
 function roleNote(role){
-  if(role==='lead')return 'CC 主导。每轮将本轮任务、同授权下近期 CC 对话与必要的项目工具结果发往 Claude。可联网、读写项目、运行 PowerShell、使用 Cindy 工具并按需向 DS 求助。命令可访问项目外，审批沿用 Cindy。每轮占一次项目额度，多步会消耗更多订阅用量。';
+  if(role==='lead')return 'CC 主导。本轮任务、同授权下近期 CC 对话和必要工具结果会发往 Claude。可联网、读写项目、运行 PowerShell、使用 Cindy 工具并按需向 DS 求助。命令可访问项目外，审批沿用 Cindy。文献检索由 DS 用 Crossref 复核。多步操作会消耗更多订阅用量。';
   if(role==='research')return 'CC 联网调研。研究主题发给 Claude，可搜索和读取公开网页。常规任务仍由 DS 负责。';
-  return '文字顾问。DS 按需发送问题和必要片段。';
+  return 'DS 主导。Claude 只提供文字建议，按需接收本轮问题和必要片段。';
 }
 function chooseRole(){
   clearChoice();
   const role=$('ccRole').value;
-  set('ccScope',roleNote(role));
+  set('ccScope',role==='lead'?'CC 执行并检查结果，遇阻请 DS 协助。文献检索由 DS 用 Crossref 复核。':'DS 执行任务，按需请 Claude 提供文字建议。');
   for(const opt of $('model').options){
     if(opt.dataset.effort)opt.textContent=names[opt.value]+' · '+(role==='text'?opt.dataset.effort:opt.dataset.ccEffort);
   }
-  $('literature').disabled=role!=='text';
-  if(role!=='text')$('literature').checked=true;
 }
 function resetModels(keepRole=false){
   shown('ccOptions',$('site').value==='ssh');
+  set('modelTip',$('site').value==='ssh'?'例如「用 Opus 5.6 检查项目」，仅本轮有效。换系列需经 Cindy 审批。说「只用 DS」可跳过 Claude。':'旧尔湾连接仅支持文字咨询，不能锁定具体版本。');
   if(keepRole!==true||$('site').value!=='ssh'){
-    if($('literature').disabled)$('literature').checked=false;
     $('ccRole').value='text';
   }
   chooseRole();
@@ -98,6 +96,11 @@ function clearPin(){
 }
 function renderSSH(s){
   pairState=s;clearTimeout(timer);
+  const single=!!s.ready!==irvineReady;
+  shown('siteChoice',!single);
+  const site=s.ready?'ssh':'irvine';
+  if(single&&$('site').value!==site){$('site').value=site;resetModels();}
+  set('loadModels',single?'检查 '+routeName(site)+' 连接':'检查顾问连接');
   clearPin();preview=null;
   const phase=s.busy?'busy':s.stage||'blocked';
   const n=({start:1,key:2,reply:3,login:4,ready:4})[phase]||0;
@@ -135,6 +138,7 @@ async function refresh(){
   if(!data.accounts.length)$('account').append(option('','请先在工作台管理账号'));
   badge('ready',data.accounts.length?'已配置账号':'需配置账号',data.accounts.length);
   set('oldState',data.irvine?'已安装 0.20.5，需核对实际提问权限':'没有检测到兼容的 0.20.5 终端');
+  irvineReady=!!data.irvine;
   if(data.ssh.ready&&(!data.irvine||!checked))$('site').value='ssh';
   renderSSH(data.ssh);usage(data.usage);resetModels();
 }
@@ -366,6 +370,7 @@ async function action(act,button){
   if(act==='sshRefresh'){await refreshSSH();return;}
   if(act==='check'||act==='old'||act==='sshCheck'){
     const site=act==='old'?'irvine':act==='sshCheck'?'ssh':$('site').value;
+    const prevModel=checked===site?$('model').value:'';
     if(act==='check')resetModels(true);
     const r=await rpc('check',{site});
     const msg=r.note+' '+r.models.map(m=>names[m.id]).join(' / ');
@@ -379,6 +384,7 @@ async function action(act,button){
         opt.dataset.ccEffort=x.efforts?.includes('high')?'high':x.effort;
         return opt;
       }));
+      if(prevModel&&r.models.some(m=>m.id===prevModel))$('model').value=prevModel;
       chooseRole();
       $('model').disabled=false;$('pick').disabled=!$('account').value;
     }
@@ -388,21 +394,21 @@ async function action(act,button){
     if(checked!==$('site').value)throw Error('请先核对连接。');
     const limit=$('unlimited').checked?'unlimited':Number($('limit').value);
     if(limit!=='unlimited'&&(!Number.isInteger(limit)||limit<1||limit>100))throw Error('每天上限需为 1 到 100 的整数。');
-    const cfg={site:checked,ccRole:$('ccRole').value,account:$('account').value,model:$('model').value,limit,includeSubdirs:$('includeSubdirs').checked,literature:$('literature').checked};
+    const cfg={site:checked,ccRole:$('ccRole').value,account:$('account').value,model:$('model').value,limit,includeSubdirs:$('includeSubdirs').checked};
     const r=await rpc('pick',{account:cfg.account});
     if(r.cancelled){clearChoice();info('已取消选择，没有新增授权。');return;}
     choice={...cfg,ticket:r.ticket};
     const cap=limit==='unlimited'?'每日不限次，仍计入 Claude 订阅用量':'每天最多 '+limit+' 次';
-    set('choice',r.path);set('policy',roleNote(cfg.ccRole)+'将允许'+(cfg.includeSubdirs?'这个项目及其子目录':'仅这个项目')+'按需把问题和必要片段发送给 '+routeName(cfg.site)+' '+names[cfg.model]+'，'+(cfg.includeSubdirs?'共用额度，':'')+cap+'。'+(cfg.literature?'文献调研自动路由已开启，检索词或 DOI 将提交给 Crossref。':'文献调研自动路由关闭。'));
+    set('choice',r.path);set('policy',roleNote(cfg.ccRole)+'将允许'+(cfg.includeSubdirs?'这个项目及其子目录':'仅这个项目')+'按需把问题和必要片段发送给 '+routeName(cfg.site)+' '+names[cfg.model]+'，'+(cfg.includeSubdirs?'共用额度，':'')+cap+'。单次改用其他系列需经 Cindy 审批，沿用项目额度。');
     shown('inheritChoice',!!r.parent);
-    if(r.parent)set('inheritNote',roleNote(r.parent.ccRole)+'或移除此项目单独设置，改用上级 '+r.parent.name+' 的 '+routeName(r.parent.site)+' '+names[r.parent.model]+'，与上级共用'+(r.parent.limit==='unlimited'?'不限次额度':'每天 '+r.parent.limit+' 次额度')+'。文献调研自动路由'+(r.parent.literature?'开启。':'关闭。'));
+    if(r.parent)set('inheritNote',roleNote(r.parent.ccRole)+'或移除此项目单独设置，改用上级 '+r.parent.name+' 的 '+routeName(r.parent.site)+' '+names[r.parent.model]+'，与上级共用'+(r.parent.limit==='unlimited'?'不限次额度':'每天 '+r.parent.limit+' 次额度')+'。'+(r.parent.literature&&!r.parent.ccRole?'保留上级原有调研授权。':''));
     shown('consent');return;
   }
   if(act==='cancelGrant'){clearChoice();return;}
   if(act==='grant'||act==='inherit'){
     if(!choice)throw Error('请先选择项目。');
     const p=choice;clearChoice();const r=await rpc('grant',{...p,inherit:act==='inherit'});
-    $('includeSubdirs').checked=false;$('literature').checked=false;$('ccRole').value='text';chooseRole();
+    $('includeSubdirs').checked=false;$('ccRole').value='text';chooseRole();
     $('unlimited').checked=false;$('limit').disabled=false;
     usage(r.usage);info(act==='inherit'?'已改用上级授权，发送「顾问状态」即可核对。':'已授权。回到这个项目的 DS 任务即可使用。');return;
   }
@@ -450,7 +456,7 @@ $('ccRole').onchange=chooseRole;
 $('account').onchange=()=>{clearChoice();$('pick').disabled=!checked||!$('account').value;};
 $('model').onchange=clearChoice;$('limit').oninput=clearChoice;
 $('unlimited').onchange=()=>{clearChoice();$('limit').disabled=$('unlimited').checked;};
-$('includeSubdirs').onchange=$('literature').onchange=clearChoice;
+$('includeSubdirs').onchange=clearChoice;
 $('host').oninput=$('port').oninput=()=>shown('invitation',false);
 $('pubIn').oninput=()=>{shown('admin',false);$('script').value='';};
 refresh().catch(e=>{badge('ready','未连接',false);info(e.message,true);});
