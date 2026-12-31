@@ -5,6 +5,7 @@ const {randomUUID}=require('node:crypto');
 const {Notice,root,atomic,hash,folderId,today,seal,unseal}=require('./common.cjs');
 const nap=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 const siteOK=s=>s==='irvine'||/^ssh:[a-f0-9]{64}$/.test(s);
+const limitOK=n=>n==='unlimited'||(Number.isInteger(n)&&n>=1&&n<=100);
 const integer=x=>Number.isSafeInteger(x)&&x>=0?x:0;
 const counters=['input','output','cacheRead','cacheWrite','calls'];
 function state(dir=root()){
@@ -45,7 +46,7 @@ function state(dir=root()){
   }
   async function grant(project,account,model,limit,site='irvine'){
     if(!siteOK(site))throw new Notice('顾问连接无效。');
-    if(!/^(sonnet|opus|haiku|fable)$/.test(model)||!Number.isInteger(limit)||limit<1||limit>100||!account)throw new Notice('请选择有效模型和每天 1–100 次上限。');
+    if(!/^(sonnet|opus|haiku|fable)$/.test(model)||!limitOK(limit)||!account)throw new Notice('请选择有效模型，设置每天 1–100 次或勾选「每日不限次」。');
     return change(db=>{db.projects[project.key]={name:project.real,account,site,model,limit,rev:randomUUID()};});
   }
   const revoke=key=>change(db=>{delete db.projects[key];});
@@ -55,7 +56,8 @@ function state(dir=root()){
       if(!p||!siteOK(p.site)||p.account!==account||folderId(project.real).key!==project.key)throw new Notice('该项目未授权或授权已变更。');
       const rows=db.ledger.filter(r=>r.project===project.key&&r.day===today()&&r.status!=='not-sent');
       if(rows.some(r=>r.digest===unique))throw new Notice('今天已提交相同问题和材料，不重复发送。');
-      if(rows.length>=p.limit)throw new Notice('今天的项目顾问预算已用完。');
+      if(!limitOK(p.limit))throw new Notice('项目每日上限无效，请重新确认项目授权。');
+      if(p.limit!=='unlimited'&&rows.length>=p.limit)throw new Notice('今天的项目顾问预算已用完。');
       const job=randomUUID().replaceAll('-','');
       db.ledger.push({project:project.key,job,day:today(),ts:Date.now(),digest:unique,model:p.model,site:p.site,status:'reserved'});
       return {job,rev:p.rev,model:p.model};

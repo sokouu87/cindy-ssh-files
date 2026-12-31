@@ -86,6 +86,7 @@
     <div class="row"><button data-action="check" id="loadModels">检查顾问连接</button></div>
     <p id="linkNote" class="small">读取模型目录或核验登录不会向 Claude 提问。</p>
     <div class="inputs"><label>顾问模型<select id="model" disabled></select></label><label>每天最多几次<input type="number" id="limit" min="1" max="100" step="1" value="5"></label></div>
+    <label class="tick"><input type="checkbox" id="unlimited">每日不限次，仍计入 Claude 订阅用量</label>
     <p class="small">每轮至多一次，问题和证据合计不超过 8 KiB。命中敏感规则时暂停。检测不会覆盖所有机密，敏感项目请保留未授权状态。</p>
     <button data-action="pick" id="pick" disabled>选择项目文件夹</button>
     <div id="consent" hidden><p id="choice" class="mono"></p><p id="policy"></p>
@@ -99,6 +100,6 @@
    <div id="counts"></div><p class="warn" id="unknown" hidden></p></article>
   <article><h2>本人 Claude 周额度</h2><p>多台电脑共用同一个订阅。0.2 只记本机实际用量。缺少服务方周窗口读数时，不估算百分比。</p><p class="small">下一版按终端汇总，再加入周窗口校准。当前项目的每日咨询上限独立计算。</p></article>
 </section>
-<footer>DS 智能协作 <span id="version">0.2.1</span>　·　Windows 本机试用</footer>
+<footer>DS 智能协作 <span id="version">0.2.2</span>　·　Windows 本机试用</footer>
 </main>
 </body></html>

@@ -59,7 +59,8 @@ function usage(data){
   if(!projects.length)row(list,'还没有授权','本机 DS 照常使用。此时没有项目可以自动咨询 Claude。');
   for(const p of projects){
     const b=document.createElement('button');b.textContent='撤销';b.dataset.action='revoke';b.dataset.key=p.key;
-    row(list,p.name,routeName(p.site)+' · '+names[p.model]+' · 今日 '+p.used+' / '+p.limit+' 次',b);
+    const count=p.limit==='unlimited'?p.used+' 次 · 每日不限次':p.used+' / '+p.limit+' 次';
+    row(list,p.name,routeName(p.site)+' · '+names[p.model]+' · 今日 '+count,b);
   }
   const total=x=>x.input+x.output+x.cacheRead+x.cacheWrite;
   for(const id of ['ds','claude'])set(id==='ds'?'dsTokens':'ccTokens',number(items.filter(x=>x.provider===id).reduce((n,x)=>n+total(x),0)));
@@ -70,7 +71,7 @@ function usage(data){
       '输入 '+number(x.input)+'　输出 '+number(x.output)+'　读缓存 '+number(x.cacheRead)+'　写缓存 '+number(x.cacheWrite));
   }
   shown('unknown',unknown>0);
-  set('unknown',unknown+' 笔咨询在途或结果未知。保留预算名额，不把缺失用量算成零。');
+  set('unknown',unknown+' 笔咨询在途或结果未知。保留次数记录，不把缺失用量算成零。');
   set('last',last?'上次咨询 · '+routeName(last.site)+' · '+new Date(last.ts).toLocaleString('zh-CN')+' · '+
     (last.status==='ok'?'收到回复':last.code==='DENIED'?'请求被拒绝，请检查 Claude 登录和终端的模型权限':last.status==='not-sent'?'未发送':last.status==='reserved'?'等待回执':'结果未知，未重发'):'');
 }
@@ -154,19 +155,21 @@ async function action(act,button){
   }
   if(act==='pick'){
     if(checked!==$('site').value)throw Error('请先核对连接。');
-    const limit=Number($('limit').value);
-    if(!Number.isInteger(limit)||limit<1||limit>100)throw Error('每天上限需为 1 到 100 的整数。');
+    const limit=$('unlimited').checked?'unlimited':Number($('limit').value);
+    if(limit!=='unlimited'&&(!Number.isInteger(limit)||limit<1||limit>100))throw Error('每天上限需为 1 到 100 的整数。');
     const cfg={site:checked,account:$('account').value,model:$('model').value,limit};
     const r=await rpc('pick');
     if(r.cancelled){clearChoice();info('已取消选择，没有新增授权。');return;}
     choice={...cfg,ticket:r.ticket};
-    set('choice',r.path);set('policy','将允许这个项目按需把问题和必要片段发送给 '+routeName(cfg.site)+' '+names[cfg.model]+'，每天最多 '+limit+' 次。');
+    const cap=limit==='unlimited'?'每日不限次，仍计入 Claude 订阅用量':'每天最多 '+limit+' 次';
+    set('choice',r.path);set('policy','将允许这个项目按需把问题和必要片段发送给 '+routeName(cfg.site)+' '+names[cfg.model]+'，'+cap+'。');
     shown('consent');return;
   }
   if(act==='cancelGrant'){clearChoice();return;}
   if(act==='grant'){
     if(!choice)throw Error('请先选择项目。');
     const p=choice;clearChoice();const r=await rpc('grant',p);
+    $('unlimited').checked=false;$('limit').disabled=false;
     usage(r.usage);info('已授权。回到这个项目的 DS 任务即可使用。');return;
   }
   if(act==='revoke'){const r=await rpc(act,{key:button.dataset.key});usage(r.usage);info('已撤销，后续咨询将停下。');return;}
@@ -211,6 +214,7 @@ $('receipt').oninput=clearPin;
 $('site').onchange=resetModels;
 $('account').onchange=()=>{clearChoice();$('pick').disabled=!checked||!$('account').value;};
 $('model').onchange=clearChoice;$('limit').oninput=clearChoice;
+$('unlimited').onchange=()=>{clearChoice();$('limit').disabled=$('unlimited').checked;};
 $('host').oninput=$('port').oninput=()=>shown('invitation',false);
 $('pubIn').oninput=()=>{shown('admin',false);$('script').value='';};
 refresh().catch(e=>{badge('ready','未连接',false);info(e.message,true);});
