@@ -27,7 +27,7 @@ if(typeof BroadcastChannel==='function'){
       const chosen=await cindy.pick({mode:'directory',title:'选择允许咨询 Claude 的项目，核对后再授权'});
       if(!chosen?.ok)return /BUSY|RATE_LIMITED/.test(String(chosen?.code||chosen?.error?.code||''))?{notice:'选择器正忙，请稍后重试。'}:{cancelled:true};
       if(typeof chosen.path!=='string')return {notice:'未获取项目路径，请用 Windows 桌面版。'};
-      method='picked';params={path:chosen.path};
+      method='picked';params={path:chosen.path,account:params?.account};
     }
     const response=await cindy.node.request({method,params,timeoutMs:method==='check'?75000:30000});
     if(!response?.result||response.ok===false)throw Error('worker');

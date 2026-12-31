@@ -88,10 +88,15 @@
     <p id="linkNote" class="small">读取模型目录或核验登录不会向 Claude 提问。</p>
     <div class="inputs"><label>顾问模型<select id="model" disabled></select></label><label>每天最多几次<input type="number" id="limit" min="1" max="100" step="1" value="5"></label></div>
     <label class="tick"><input type="checkbox" id="unlimited">每日不限次，仍计入 Claude 订阅用量</label>
-    <p class="small">每轮至多一次，问题和证据合计不超过 8 KiB。命中敏感规则时暂停。检测不会覆盖所有机密，敏感项目请保留未授权状态。</p>
+    <label class="tick"><input type="checkbox" id="includeSubdirs">包含子目录，与本项目共用每日额度</label>
+    <p class="small">勾选后，当前和今后新增的子项目可向同一顾问发送必要片段。单独授权的子项目沿用自己的设置，已撤销的项目不会自动继承。</p>
+    <label class="tick"><input type="checkbox" id="literature">文献调研自动路由</label>
+    <p class="small">明确调研时，先咨询一次 Claude 获取检索式和候选文献，DS 用 Crossref 核对题名、年份和 DOI。仅向 Crossref 提交公开检索词或 DOI。说「只用 DS」可跳过顾问。</p>
+    <p class="small">每轮至多一次，问题和证据合计不超过 8 KiB。联系方式自动脱敏，高风险内容暂停。检测不会覆盖所有机密，敏感项目请保留未授权状态。</p>
     <button data-action="pick" id="pick" disabled>选择项目文件夹</button>
     <div id="consent" hidden><p id="choice" class="mono"></p><p id="policy"></p>
-    <div class="row"><button class="primary" data-action="grant">确认授权此项目</button><button data-action="cancelGrant">取消</button></div></div>
+    <div class="row"><button class="primary" data-action="grant">确认授权此项目</button><button data-action="cancelGrant">取消</button></div>
+    <div id="inheritChoice" hidden><p id="inheritNote" class="small"></p><button data-action="inherit">改用上级授权</button></div></div>
   </article>
   <article><h2>已授权项目</h2><div id="grants"></div><p class="small">重复选择同一目录可更换顾问或调整上限。撤销只阻止后续发送，当天用量保留。说「只用 DS」可以停用本轮顾问。</p></article>
 </section>
@@ -173,6 +178,6 @@
     </div>
   </article>
 </section>
-<footer>DS 智能协作 <span id="version">1.0.2</span>　·　Windows 本机试用</footer>
+<footer>DS 智能协作 <span id="version">1.0.3</span>　·　Windows 本机试用</footer>
 </main>
 </body></html>

@@ -1,6 +1,6 @@
 'use strict';
 const {randomUUID}=require('node:crypto');
-const {Notice,clip,sensitive,sensitiveReason,contactOnly}=require('./common.cjs');
+const {Notice,clip,sensitive,sensitiveReason,contactOnly,redactContacts}=require('./common.cjs');
 
 // 当前引擎只接受本人发起的任务，不支持 Orca 的派发与自动回传。
 const delegation=/(?:^|[.:/_-])(?:start_team|create_worker|send_to_worker|send_to_lead|dispatch_worker|spawn_worker|delegate_task|cindy_orca|orca_worker_bridge)(?:$|[.:/_-])/i;
@@ -79,15 +79,42 @@ function connect(server,request=fetch){
     }
     return tools;
   }
-  async function invoke(name,args,signal,secrets=[]){
+  async function invoke(name,args,signal,secrets=[],skipContacts=false){
     checkTool(name,args);
     const res=await rpc('tools/call',{name,arguments:args},signal);
     const text=res.content?.filter(t=>t.type==='text').map(t=>t.text).join('\n')||JSON.stringify(res.structuredContent||{})||'';
     const protectedValues=[...quiet,...secrets];
-    const reason=sensitiveReason(text,protectedValues);
+    let reason=sensitiveReason(text,protectedValues);
+    const read=server.name==='cindy_browser'&&name==='call_tool'&&args?.name==='browser'&&args.args?.action==='read';
+    const stop=why=>{throw new Notice((read?'网页读取':'Cindy 工具')+'结果包含敏感内容（'+why+'），已暂停，未转交模型。');};
+    if(reason&&!contactOnly(reason))stop(reason);
+    // 先解码结构化结果，识别被 JSON 换行和 Unicode 转义隐藏的内容。
+    let clean=text;
+    if(/^\s*[\[{]/.test(text)){
+      let changed=false;
+      try{
+        const data=JSON.parse(text,(k,v)=>{
+          const keyReason=sensitiveReason(k,protectedValues);
+          if(keyReason)stop(keyReason);
+          if(typeof v!=='string'&&typeof v!=='number')return v;
+          const raw=String(v),why=sensitiveReason(raw,protectedValues);
+          if(!why)return v;
+          if(!contactOnly(why))stop(why);
+          changed=true;reason=why;
+          return redactContacts(raw,protectedValues);
+        });
+        if(changed)clean=JSON.stringify(data);
+      }catch(err){
+        if(!(err instanceof SyntaxError))throw err;
+        // 工具也可直接返回以方括号开头的普通文本。
+      }
+    }
     if(reason){
-      const read=server.name==='cindy_browser'&&name==='call_tool'&&args?.name==='browser'&&args.args?.action==='read';
-      const stop=why=>{throw new Notice((read?'网页读取':'Cindy 工具')+'结果包含敏感内容（'+why+'），已暂停，未转交模型。');};
+      if(!skipContacts){
+        const masked=redactContacts(clean,protectedValues);
+        if(sensitive(masked,protectedValues))stop(reason);
+        return {ok:!res.isError,text:masked};
+      }
       if(!read||res.isError||!contactOnly(reason))stop(reason);
       let body;
       try{body=JSON.parse(text);}catch{stop(reason);}
@@ -104,9 +131,9 @@ function connect(server,request=fetch){
         return {ok:false,skipped:true,note};
       });
       if(!skipped.length)stop(reason);
-      const clean=JSON.stringify({action:'read',pages});
-      if(sensitive(clean,protectedValues))stop(reason);
-      return {ok:skipped.length<pages.length,text:clean,skipped};
+      const filtered=JSON.stringify({action:'read',pages});
+      if(sensitive(filtered,protectedValues))stop(reason);
+      return {ok:skipped.length<pages.length,text:filtered,skipped};
     }
     return {ok:!res.isError,text};
   }

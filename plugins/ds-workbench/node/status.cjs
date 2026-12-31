@@ -91,18 +91,23 @@ async function handle(method,p){
     const real=project.real;
     if(real===path.parse(real).root||real.toLowerCase()===os.userInfo().homedir.toLowerCase()||real.startsWith('\\\\')||fs.lstatSync(p.path).isSymbolicLink())throw new Notice('请选择具体的本机项目目录，不选整盘、主目录或链接。');
     selections.clear();const ticket=randomUUID();
-    selections.set(ticket,{project,until:Date.now()+180000});
-    return {ticket,path:real};
+    const parent=p.account?db.parentChoice(project,hash(await account(p.account))):null;
+    selections.set(ticket,{project,parent,until:Date.now()+180000});
+    return {ticket,path:real,...(parent?{parent:{name:parent.name,site:parent.site,model:parent.model,limit:parent.limit,literature:parent.literature}}:{})};
   }
   if(method==='grant'){
     const choice=selections.get(p.ticket);selections.delete(p.ticket);
     if(!choice||Date.now()>choice.until||folderId(choice.project.real).key!==choice.project.key)throw new Notice('选择已过期或目录发生变化，请重新选择。');
     const key=await account(p.account);
+    if(p.inherit===true){
+      await db.inherit(choice.project,hash(key),choice.parent);
+      return {usage:db.summary()};
+    }
     if(!['irvine','ssh'].includes(p.site))throw new Notice('请选择顾问连接。');
     const site=p.site==='irvine'?'irvine':routeFrom();
     const available=await permitted(site==='irvine'?installed():createSSH(site));
     if(!available.some(m=>m.id===p.model))throw new Notice('所选模型不可用，请先检测。');
-    await db.grant(choice.project,hash(key),p.model,p.limit,site);
+    await db.grant(choice.project,hash(key),p.model,p.limit,site,p.includeSubdirs,p.literature);
     return {usage:db.summary()};
   }
   if(method==='revoke'){

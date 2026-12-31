@@ -61,7 +61,7 @@ function usage(data){
   for(const p of projects){
     const b=document.createElement('button');b.textContent='撤销';b.dataset.action='revoke';b.dataset.key=p.key;
     const count=p.limit==='unlimited'?p.used+' 次 · 每日不限次':p.used+' / '+p.limit+' 次';
-    row(list,p.name,routeName(p.site)+' · '+names[p.model]+' · 今日 '+count,b);
+    row(list,p.name,routeName(p.site)+' · '+names[p.model]+' · 今日 '+count+' · '+(p.includeSubdirs?'包含子目录，共用额度':'仅此目录')+(p.literature?' · 文献调研自动路由':''),b);
   }
   set('last',last?'上次咨询 · '+routeName(last.site)+' · '+new Date(last.ts).toLocaleString('zh-CN')+' · '+
     (last.status==='ok'?'收到回复':last.code==='LOGIN_REQUIRED'?'登录已过期，请在新机接入中重新登录本人 Claude':last.code==='DENIED'?'请求被拒绝，请检查 Claude 登录和终端的模型权限':last.status==='not-sent'?'未发送':last.status==='reserved'?'等待回执':'结果未知，未重发'):'');
@@ -361,20 +361,23 @@ async function action(act,button){
     if(checked!==$('site').value)throw Error('请先核对连接。');
     const limit=$('unlimited').checked?'unlimited':Number($('limit').value);
     if(limit!=='unlimited'&&(!Number.isInteger(limit)||limit<1||limit>100))throw Error('每天上限需为 1 到 100 的整数。');
-    const cfg={site:checked,account:$('account').value,model:$('model').value,limit};
-    const r=await rpc('pick');
+    const cfg={site:checked,account:$('account').value,model:$('model').value,limit,includeSubdirs:$('includeSubdirs').checked,literature:$('literature').checked};
+    const r=await rpc('pick',{account:cfg.account});
     if(r.cancelled){clearChoice();info('已取消选择，没有新增授权。');return;}
     choice={...cfg,ticket:r.ticket};
     const cap=limit==='unlimited'?'每日不限次，仍计入 Claude 订阅用量':'每天最多 '+limit+' 次';
-    set('choice',r.path);set('policy','将允许这个项目按需把问题和必要片段发送给 '+routeName(cfg.site)+' '+names[cfg.model]+'，'+cap+'。');
+    set('choice',r.path);set('policy','将允许'+(cfg.includeSubdirs?'这个项目及其子目录':'仅这个项目')+'按需把问题和必要片段发送给 '+routeName(cfg.site)+' '+names[cfg.model]+'，'+(cfg.includeSubdirs?'共用额度，':'')+cap+'。'+(cfg.literature?'文献调研自动路由已开启，检索词或 DOI 将提交给 Crossref。':'文献调研自动路由关闭。'));
+    shown('inheritChoice',!!r.parent);
+    if(r.parent)set('inheritNote','或移除此项目单独设置，改用上级 '+r.parent.name+' 的 '+routeName(r.parent.site)+' '+names[r.parent.model]+'，与上级共用'+(r.parent.limit==='unlimited'?'不限次额度':'每天 '+r.parent.limit+' 次额度')+'。文献调研自动路由'+(r.parent.literature?'开启。':'关闭。'));
     shown('consent');return;
   }
   if(act==='cancelGrant'){clearChoice();return;}
-  if(act==='grant'){
+  if(act==='grant'||act==='inherit'){
     if(!choice)throw Error('请先选择项目。');
-    const p=choice;clearChoice();const r=await rpc('grant',p);
+    const p=choice;clearChoice();const r=await rpc('grant',{...p,inherit:act==='inherit'});
+    $('includeSubdirs').checked=false;$('literature').checked=false;
     $('unlimited').checked=false;$('limit').disabled=false;
-    usage(r.usage);info('已授权。回到这个项目的 DS 任务即可使用。');return;
+    usage(r.usage);info(act==='inherit'?'已改用上级授权，发送「顾问状态」即可核对。':'已授权。回到这个项目的 DS 任务即可使用。');return;
   }
   if(act==='revoke'){const r=await rpc(act,{key:button.dataset.key});usage(r.usage);info('已撤销，后续咨询将停下。');return;}
   if(act==='makeInvite'){
@@ -419,6 +422,7 @@ $('site').onchange=resetModels;
 $('account').onchange=()=>{clearChoice();$('pick').disabled=!checked||!$('account').value;};
 $('model').onchange=clearChoice;$('limit').oninput=clearChoice;
 $('unlimited').onchange=()=>{clearChoice();$('limit').disabled=$('unlimited').checked;};
+$('includeSubdirs').onchange=$('literature').onchange=clearChoice;
 $('host').oninput=$('port').oninput=()=>shown('invitation',false);
 $('pubIn').oninput=()=>{shown('admin',false);$('script').value='';};
 refresh().catch(e=>{badge('ready','未连接',false);info(e.message,true);});

@@ -2,7 +2,7 @@
 const fs=require('node:fs');
 const path=require('node:path');
 const {randomUUID}=require('node:crypto');
-const {Notice,root,atomic,hash,folderId,today,seal,unseal}=require('./common.cjs');
+const {Notice,root,atomic,hash,folderId,privatePath,today,seal,unseal}=require('./common.cjs');
 const {report,count}=require('./usage.cjs');
 const quota=require('./quota.cjs');
 const nap=ms=>new Promise(resolve=>setTimeout(resolve,ms));
@@ -44,27 +44,85 @@ function state(dir=root()){
       atomic(file,JSON.stringify(db));return answer;
     }finally{fs.unlinkSync(lock);}
   }
-  function valid(project,account){
-    const p=read().projects[project.key];
-    if(p&&p.epoch===management.epoch()&&p.account===account&&siteOK(p.site)&&folderId(project.real).key===project.key)return p;
-    return null;
+  // 从当前真实目录逐级向上核对。较近的单独授权、撤销和失效记录不能被更宽的授权覆盖。
+  function resolveGrant(db,project,account,parentOnly=false){
+    const denied=issue=>({grant:null,issue});
+    const changed=()=>denied('项目目录身份已变化，请重新选择目录并授权。');
+    try{
+      const current=folderId(project.real);
+      if(current.key!==project.key)return changed();
+      const names=new Set(Object.values(db.projects).map(p=>p.name.toLowerCase()));
+      for(let dir=current.real;;dir=path.dirname(dir)){
+        const normalized=dir.toLowerCase(),inherited=dir!==current.real;
+        if(parentOnly&&!inherited){
+          if(dir===path.dirname(dir))break;
+          continue;
+        }
+        if(db.blockedInheritance?.[hash(normalized)])return denied('此目录或上级目录曾撤销授权，不自动继承。请单独重新授权。');
+        if(names.has(normalized)){
+          const key=inherited?folderId(dir).key:current.key;
+          const p=db.projects[key];
+          if(!p||p.name.toLowerCase()!==normalized)return changed();
+          if(p.epoch!==management.epoch())return denied('主控授权状态已变化，请重新授权项目。');
+          if(!siteOK(p.site))return denied('原顾问连接无效，请重新检查连接。');
+          if(inherited&&p.includeSubdirs!==true)return denied('上级目录已授权，但没有勾选「包含子目录」。请单独授权当前项目，或重新选择上级目录并勾选后确认。');
+          if(p.account!==account)return denied('已授权的 DeepSeek 账号与当前对话不同。请切回原账号或用当前账号重新授权。');
+          if(inherited&&privatePath(current.real))return denied('私密目录不继承上级授权。');
+          return {grant:{...p,key,inherited},issue:''};
+        }
+        if(dir===path.dirname(dir))break;
+      }
+    }catch(e){if(e instanceof Notice)throw e;return changed();}
+    return denied('当前项目还没授权给 Claude。');
   }
-  async function grant(project,account,model,limit,site='irvine'){
+  const inspectGrant=(project,account)=>resolveGrant(read(),project,account);
+  const valid=(project,account)=>inspectGrant(project,account).grant;
+  function parentChoice(project,account,db=read()){
+    const direct=db.projects[project.key],blocked=db.blockedInheritance?.[hash(project.real.toLowerCase())];
+    if((!direct&&!blocked)||(direct&&direct.account!==account))return null;
+    const p=resolveGrant(db,project,account,true).grant;
+    if(!p)return null;
+    return {name:p.name,model:p.model,site:p.site==='irvine'?'irvine':'ssh',limit:p.limit,literature:p.literature===true,
+      rev:p.rev,directRev:direct?.rev??null,account};
+  }
+  const inherit=(project,account,choice)=>change(db=>{
+    const current=parentChoice(project,account,db);
+    if(!current||!choice||current.rev!==choice.rev||current.directRev!==choice.directRev||account!==choice.account)
+      throw new Notice('上级或当前项目授权已变化，请重新选择并核对。');
+    delete db.projects[project.key];
+    delete db.blockedInheritance?.[hash(project.real.toLowerCase())];
+    if(resolveGrant(db,project,account).grant?.rev!==current.rev)throw new Notice('无法确认继承范围，原记录未改动。');
+  });
+  async function grant(project,account,model,limit,site='irvine',includeSubdirs=false,literature=false){
     if(!siteOK(site))throw new Notice('顾问连接无效。');
+    if(typeof includeSubdirs!=='boolean'||(includeSubdirs&&privatePath(project.real)))throw new Notice('子目录授权范围无效。');
+    if(typeof literature!=='boolean')throw new Notice('调研设置无效。');
     if(!/^(sonnet|opus|haiku|fable)$/.test(model)||!limitOK(limit)||!account)throw new Notice('请选择有效模型，设置每天 1–100 次或勾选「每日不限次」。');
-    return change(db=>{db.projects[project.key]={name:project.real,account,site,model,limit,rev:randomUUID(),epoch:management.epoch()};});
+    return change(db=>{
+      if(folderId(project.real).key!==project.key)throw new Notice('目录已变化，请重新选择。');
+      delete db.blockedInheritance?.[hash(project.real.toLowerCase())];
+      db.projects[project.key]={name:project.real,account,site,model,limit,includeSubdirs,literature,rev:randomUUID(),epoch:management.epoch()};
+    });
   }
-  const revoke=key=>change(db=>{delete db.projects[key];});
+  const revoke=key=>change(db=>{
+    const p=db.projects[key];
+    if(!p)return;
+    const name=p.name.toLowerCase();
+    delete db.projects[key];
+    if(!Object.values(db.projects).some(x=>x.name.toLowerCase()===name)){
+      db.blockedInheritance??={};db.blockedInheritance[hash(name)]=true;
+    }
+  });
   async function reserve(project,account,unique){
     return change(db=>{
-      const p=db.projects[project.key];
-      if(!p||p.epoch!==management.epoch()||!siteOK(p.site)||p.account!==account||folderId(project.real).key!==project.key)throw new Notice('该项目未授权或授权已变更。');
-      const rows=db.ledger.filter(r=>r.project===project.key&&r.day===today()&&r.status!=='not-sent');
-      if(rows.some(r=>r.digest===unique))throw new Notice('今天已提交相同问题和材料，不重复发送。');
+      const p=resolveGrant(db,project,account).grant;
+      if(!p)throw new Notice('该项目未授权或授权已变更。');
+      const day=today(),rows=db.ledger.filter(r=>r.day===day&&r.status!=='not-sent');
+      if(rows.some(r=>r.project===project.key&&r.digest===unique))throw new Notice('今天已提交相同问题和材料，不重复发送。');
       if(!limitOK(p.limit))throw new Notice('项目每日上限无效，请重新确认项目授权。');
-      if(p.limit!=='unlimited'&&rows.length>=p.limit)throw new Notice('今天的项目顾问预算已用完。');
+      if(p.limit!=='unlimited'&&rows.filter(r=>(r.budgetKey??r.project)===p.key).length>=p.limit)throw new Notice('今天的项目顾问预算已用完。');
       const job=randomUUID().replaceAll('-','');
-      db.ledger.push({project:project.key,job,day:today(),ts:Date.now(),digest:unique,model:p.model,site:p.site,status:'reserved'});
+      db.ledger.push({project:project.key,budgetKey:p.key,job,day,ts:Date.now(),digest:unique,model:p.model,site:p.site,status:'reserved'});
       return {job,rev:p.rev,model:p.model};
     });
   }
@@ -103,7 +161,9 @@ function state(dir=root()){
   function summary(){
     const db=read(),day=today(),rows=db.ledger.filter(r=>r.day===day&&r.status!=='not-sent');
     const last=db.ledger.at(-1),epoch=management.epoch();
-    return {day,last:last?{ts:last.ts,status:last.status,code:last.code,site:last.site==='irvine'?'irvine':'ssh'}:null,projects:Object.entries(db.projects).filter(([,p])=>p.epoch===epoch).map(([key,p])=>({key,name:p.name,limit:p.limit,model:p.model,site:p.site==='irvine'?'irvine':'ssh',used:rows.filter(r=>r.project===key).length})),
+    return {day,last:last?{ts:last.ts,status:last.status,code:last.code,site:last.site==='irvine'?'irvine':'ssh'}:null,projects:Object.entries(db.projects).filter(([,p])=>p.epoch===epoch).map(([key,p])=>({key,name:p.name,limit:p.limit,
+      ...(p.includeSubdirs===true?{includeSubdirs:true}:{}),...(p.literature===true?{literature:true}:{}),
+      model:p.model,site:p.site==='irvine'?'irvine':'ssh',used:rows.filter(r=>(r.budgetKey??r.project)===key).length})),
       usage:Object.values(db.usage).filter(row=>row.day===day),unknown:rows.filter(r=>r.status!=='ok').length};
   }
   const sessionFile=id=>{if(!/^[0-9a-f]{8}-[0-9a-f-]{27}$/.test(id))throw new Notice('无效会话。');return path.join(dir,'sessions',id+'.dat');};
@@ -164,6 +224,6 @@ function state(dir=root()){
       sites:[...new Set(Object.values(db.projects).filter(p=>p.epoch===epoch).map(p=>p.site==='irvine'?'irvine':'ssh'))]};
   }
   const settled=(project,job)=>read().ledger.some(r=>r.project===project.key&&r.job===job&&r.status==='ok');
-  return {management,settled,presence,probe,consent,claim,quota:recordQuota,report:usageReport,valid,grant,revoke,reserve,finish,recordDS,summary,saveSession,loadSession};
+  return {management,settled,presence,probe,consent,claim,quota:recordQuota,report:usageReport,valid,inspectGrant,parentChoice,inherit,grant,revoke,reserve,finish,recordDS,summary,saveSession,loadSession};
 }
 module.exports={state};

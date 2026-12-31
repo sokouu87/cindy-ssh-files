@@ -2,7 +2,7 @@
 const fs=require('node:fs'),path=require('node:path');
 const {spawn}=require('node:child_process');
 const {checkTool}=require('./mcp.cjs');
-const {Notice,winPS,windowsEnv,clip,privatePath,sensitive,hash,folderId,atomic}=require('./common.cjs');
+const {Notice,winPS,windowsEnv,clip,privatePath,sensitive,sensitiveReason,contactOnly,contacts,hash,folderId,atomic}=require('./common.cjs');
 const schema=(name,description,properties,required=[])=>({type:'function',function:{name,description,parameters:{type:'object',properties,required,additionalProperties:false}}});
 const str=description=>({type:'string',description});
 const int=description=>({type:'integer',description});
@@ -25,8 +25,51 @@ const askTool=schema('ask_adviser','遇到实质技术分歧、卡壳、需要�
   reason:{type:'string',enum:['difficult','stuck','requested']},question:str('精简问题、事实、分歧和已排除选项。禁止凭据、路径、个人资料及无关正文。'),
   evidence_ids:{type:'array',items:{type:'string'},maxItems:3,description:'可选，只选本轮结果编号 E1 等。仅送每段前 1200 字节。'}
 },['reason','question']);
-function definitions({plan,mcp,advice}){
+const papersTools=[
+  schema('lookup_papers','联网查 Crossref。输入单条 DOI 或简短英文检索词，每次至多 5 条，返回本轮可引用的 P 编号、登记题名、年份和 DOI。禁止提交本地路径、文档原文或个人信息。',{query:str('公开关键词、正式题名或一条 DOI，最多 180 字符')},['query']),
+  schema('save_references','用户要求写文献时，按本轮 Crossref 编号追加登记信息到项目内的 .md 或 .txt 文档，保留原文，跳过已有 DOI。',{path:filename,ids:{type:'array',items:{type:'string'},maxItems:20}},['path','ids'])
+];
+function definitions({plan,mcp,advice,literature}){
+  if(literature&&!plan)return [...readTools,...papersTools];
   return [...readTools,...(plan?[]:writeTools),...(mcp&&!plan?mcpTools:[]),...(advice?[askTool]:[])];
+}
+const doiPattern=/^10\.\d{4,9}\/[-._;()/:a-z0-9]+$/i;
+async function lookupPapers(query,{signal,request=fetch,papers,secrets}){
+  const q=allowedText(query,2,180).trim().replace(/^https:\/\/doi\.org\//i,'');
+  const byDoi=doiPattern.test(q);
+  if(q.length<2||privatePath(q)||sensitive(q,secrets)||(!byDoi&&/[\r\n\\\/:@<>{}=\[\]]/.test(q)))
+    throw new Notice('只可提交公开检索词、论文题名或一个 DOI。');
+  const url=new URL('https://api.crossref.org/works');
+  url.searchParams.set(byDoi?'filter':'query.bibliographic',byDoi?'doi:'+q:q);
+  url.searchParams.set('rows','5');
+  url.searchParams.set('select','DOI,title,author,published,container-title');
+  const res=await request(url,{redirect:'error',signal:AbortSignal.any([signal,AbortSignal.timeout(16000)]),headers:{Accept:'application/json'}});
+  if(!res.ok){await res.body?.cancel();throw new Notice('Crossref 查询失败（HTTP '+res.status+'），本次未取得可核实条目。');}
+  const rows=(await res.json())?.message?.items;
+  if(!Array.isArray(rows))throw new Notice('Crossref 未返回有效记录。');
+  const results=[];
+  const plain=s=>typeof s==='string'?s.replace(/<[^>]*>/g,'').replace(/\s+/g,' ').trim():'';
+  for(const item of rows.slice(0,5)){
+    const doi=plain(item?.DOI).toLowerCase(),title=Array.isArray(item?.title)?plain(item.title[0]):'',year=item?.published?.['date-parts']?.[0]?.[0];
+    if(!doiPattern.test(doi)||doi.length>180||(byDoi&&doi!==q.toLowerCase())||!title||title.length>750||!Number.isInteger(year)||year<1000||year>9999)continue;
+    const author=plain(item.author?.[0]?.family||item.author?.[0]?.name),journal=plain(item['container-title']?.[0]);
+    const entry={doi,title,year,author:author.slice(0,100),journal:journal.slice(0,180)};
+    if(sensitive(JSON.stringify(entry),secrets))continue;
+    const prior=[...papers.values()].find(x=>x.doi===doi);
+    if(!prior){entry.id='P'+(papers.size+1);papers.set(entry.id,entry);}
+    results.push(prior||entry);
+  }
+  return {ok:true,text:JSON.stringify({source:'Crossref',results})};
+}
+function referenceArgs(args,papers){
+  const file=allowedText(args.path,1,2048);
+  if(!/\.(?:md|txt)$/i.test(file)||!Array.isArray(args.ids)||!args.ids.length||args.ids.length>20||
+    args.ids.some(id=>!papers.has(id)))throw new Notice('请先查询 Crossref，只能选择本轮返回的 P 编号，并指定 .md 或 .txt 文件。');
+  return {path:file,items:[...new Set(args.ids)].map(id=>papers.get(id))};
+}
+function citation(p){
+  const escape=s=>s.replace(/[\\\x60*_[\]<>!]/g,'\\$&');
+  return '- '+[p.author,p.title,p.journal,String(p.year)].filter(Boolean).map(escape).join('. ')+'. DOI '+p.doi+' (Crossref)';
 }
 const allowedText=(x,min=1,max=180000)=>{
   if(typeof x!=='string'||x.length<min||x.length>max||x.includes('\0'))throw new Notice('工具文本参数不完整或过长。');
@@ -125,6 +168,8 @@ function runPowerShell(project,command,seconds,signal){
   });
 }
 function describe(name,args,bridge){
+  if(name==='lookup_papers')return {title:'Crossref · 核对文献',kind:'search',rawInput:{query:args.query}};
+  if(name==='save_references')return {title:'追加已核对文献',kind:'edit',rawInput:{file_path:args.path,content:args.items.map(citation).join('\n')}};
   const desc={list_files:['List','search'],read_file:['Read','read'],search_text:['Search','search'],edit_file:['Edit','edit'],write_file:['Write','edit'],terminal:['PowerShell','execute'],lookup_tools:['查找 Cindy 工具','search'],ask_adviser:['征询尔湾 Claude','think']};
   if(name==='call_tool'){
     const tool=bridge.get(args.id);
@@ -138,7 +183,7 @@ function describe(name,args,bridge){
   return {title,kind,rawInput};
 }
 function writeStamp(project,name,args){
-  if(!['edit_file','write_file'].includes(name))return '';
+  if(!['edit_file','write_file','save_references'].includes(name))return '';
   const file=resolveInside(project,allowedText(args.path),true);
   if(!fs.existsSync(file))return 'new';
   const stat=fs.statSync(file,{bigint:true});
@@ -150,6 +195,7 @@ async function local(name,args,ctx){
   if(sensitive(JSON.stringify(args),secrets))throw new Notice('工具参数出现敏感信息，已暂停。');
   const ok=text=>({ok:true,text});
   switch(name){
+    case 'lookup_papers':return lookupPapers(args.query,ctx);
     case 'list_files':{
       const entries=fs.readdirSync(resolveInside(project,args.path||'.'),{withFileTypes:true}).filter(x=>!x.isSymbolicLink()&&!privatePath(x.name));
       return ok(entries.slice(0,400).map(e=>e.name+(e.isDirectory()?'/':'')).join('\n')+(entries.length>400?'\n…共 '+entries.length+' 项':'' )||'空目录');
@@ -162,11 +208,18 @@ async function local(name,args,ctx){
     }
     case 'search_text':return ok(search(project,args.path,allowedText(args.query,1,300)));
     case 'write_file':
+    case 'save_references':
     case 'edit_file':{
       const file=resolveInside(project,allowedText(args.path),true);
       const exists=fs.existsSync(file);
       const was=exists?read(file):null;let content;
-      if(name==='write_file'){
+      if(name==='save_references'){
+        const before=(was||'').toLowerCase();
+        const additions=args.items.filter(p=>!new RegExp('(?:^|[^a-z0-9])'+p.doi.replace(/[.*+?^$()|[\]{}\\]/g,'\\$&')+'(?=$|[\\s,。；，】\\]>]|[.;)](?:\\s|$))').test(before));
+        if(!additions.length)return ok('文档中已有所选 DOI，没有重复写入。');
+        const nl=before.includes('\r\n')?'\r\n':'\n';
+        content=(was?was+nl+nl:'')+additions.map(citation).join(nl)+nl;
+      }else if(name==='write_file'){
         if(exists&&hash(was)!==args.sha256)throw new Notice('已有同名文件，请先读取、核对指纹后再覆盖。');
         content=allowedText(args.content,0);
       }else{
@@ -177,18 +230,25 @@ async function local(name,args,ctx){
         if(!was.includes(needle)||was.indexOf(needle)!==was.lastIndexOf(needle))throw new Notice('原文不唯一或已变化，请重读。');
         content=was.replace(needle,()=>repl);
       }
-      if(exists&&sensitive(was,secrets))throw new Notice('原文件中检测到敏感信息，已暂停。');
+      const original=exists&&sensitiveReason(was,secrets);
+      if(original&&!contactOnly(original))throw new Notice('原文件中检测到敏感信息，已暂停。');
+      // 读到的是脱敏副本，整篇覆盖会丢失未展示的联系方式。仅允许修改其他原文。
+      if(original&&name==='write_file')return {ok:false,executed:false,text:'原文含未展示的联系方式，未覆盖。请用 edit_file 局部修改其余段落，保留原有联系方式。'};
+      const edited=sensitiveReason(content,secrets);
+      if(edited&&!contactOnly(edited))throw new Notice('拼接后的文件含敏感信息，未写入。');
+      if((original||edited)&&JSON.stringify(contacts(was||''))!==JSON.stringify(contacts(content)))
+        return {ok:false,executed:false,text:'本次编辑会改变未展示的联系方式，未写入。请只编辑其他段落。'};
       if(exists){if(read(file)!==was)throw new Notice('文件被其他程序修改，已暂停。');atomic(file,content);}
       else{fs.mkdirSync(path.dirname(file),{recursive:true});resolveInside(project,args.path,true);fs.writeFileSync(file,content,{flag:'wx'});}
-      return ok('已写入 '+args.path+' · sha256 '+hash(content));
+      return {...ok('已写入 '+args.path+' · sha256 '+hash(content)),written:true};
     }
     case 'terminal':return runPowerShell(project,allowedText(args.command,1,24000),args.timeout_seconds,signal);
     case 'lookup_tools':return bridge.discover(args.find,signal);
     case 'call_tool':{
       const tool=bridge.get(args.id);if(!tool)throw new Notice('未找到该 Cindy 工具。');
-      return tool.link.invoke(tool.name,args.arguments,signal,secrets);
+      return tool.link.invoke(tool.name,args.arguments,signal,secrets,ctx.skipContacts);
     }
     default:throw new Notice('本轮未开放该工具。');
   }
 }
-module.exports={definitions,describe,local,resolveInside,runPowerShell,writeStamp,PathIssue};
+module.exports={definitions,describe,local,resolveInside,runPowerShell,writeStamp,PathIssue,referenceArgs};
