@@ -63,9 +63,10 @@ async function handle(x){
       if(!key){phase='ready';return fail('请在「DS 智能协作」供应商设置添加 DeepSeek API Key，或配置当前用户的 DEEPSEEK_API_KEY。',-32000);}
       if(phase!=='opening')return fail('任务已经关闭。');
       const account=hash(key),db=state(),historyDb=accountDir?state(path.join(accountDir,'ds-history')):db;
-      const saved=method==='session/new'?null:await historyDb.loadSession(p.sessionId,project,account);
-      const s={id:saved?.id||randomUUID(),project,account,key,db,historyDb,history:saved?.history||[],model:saved?.model||MODELS[0].id,
-        permissions:0,mode:'default',bridge:bridge(p.mcpServers)};
+      const restoring=method!=='session/new';
+      const saved=restoring?await historyDb.loadSession(p.sessionId,project,account,{allowMissing:true}):null;
+      const s={id:restoring?p.sessionId:randomUUID(),missingHistory:restoring&&!saved,project,account,key,db,historyDb,history:saved?.history||[],model:saved?.model||MODELS[0].id,
+        solo:saved?.solo===true,permissions:0,mode:'default',bridge:bridge(p.mcpServers)};
       session=s;phase='open';
       if(method==='session/load'){
         for(const entry of s.history)update(s.id,{sessionUpdate:entry.role==='user'?'user_message_chunk':'agent_message_chunk',content:{type:'text',text:entry.content}});
@@ -100,9 +101,10 @@ async function handle(x){
       const result=await turn(s,p,{send,signal,permission:tool=>permission(s,signal,tool)});
       return reply(signal.aborted?{stopReason:'cancelled'}:result);
     }catch(e){
-      if(signal.aborted)return reply({stopReason:'cancelled'});
-      send({sessionUpdate:'agent_message_chunk',content:{type:'text',text:'\n\n'+statusError(e)}});
-      return reply({stopReason:'end_turn'});
+      const usage=e.usage?{usage:e.usage}:{};
+      if(signal.aborted)return reply({stopReason:'cancelled',...usage});
+      send({sessionUpdate:'agent_message_chunk',content:{type:'text',text:'\n\n'+statusError(e)+(e.checkpoint?'\n'+e.checkpoint:'')}});
+      return reply({stopReason:e.stopReason||'end_turn',...usage});
     }finally{if(active===controller)active=null;}
   }catch(e){
     if(phase==='opening')phase='ready';

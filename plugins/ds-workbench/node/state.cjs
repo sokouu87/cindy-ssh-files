@@ -107,12 +107,24 @@ function state(dir=root()){
       usage:Object.values(db.usage).filter(row=>row.day===day),unknown:rows.filter(r=>r.status!=='ok').length};
   }
   const sessionFile=id=>{if(!/^[0-9a-f]{8}-[0-9a-f-]{27}$/.test(id))throw new Notice('无效会话。');return path.join(dir,'sessions',id+'.dat');};
-  async function saveSession(session){
+  async function saveSession(session,{createOnly=false}={}){
     const {id,project,account,history,model}=session;
-    atomic(sessionFile(id),await seal(JSON.stringify({id,project:project.key,account,history,model})));
+    const target=sessionFile(id),body=await seal(JSON.stringify({id,project:project.key,account,history,model,solo:session.solo===true}));
+    if(!createOnly)return atomic(target,body);
+    const parent=path.dirname(target);
+    fs.mkdirSync(parent,{recursive:true,mode:0o700});
+    if(fs.lstatSync(parent).isSymbolicLink())throw new Notice('不支持链接形式的保存目录。');
+    fs.writeFileSync(target,body,{flag:'wx',mode:0o600});
   }
-  async function loadSession(id,project,account){
-    const data=JSON.parse(await unseal(fs.readFileSync(sessionFile(id),'utf8')));
+  async function loadSession(id,project,account,{allowMissing=false}={}){
+    const target=sessionFile(id);
+    let encrypted;
+    try{encrypted=fs.readFileSync(target,'utf8');}
+    catch(e){
+      if(allowMissing&&e.code==='ENOENT'&&/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(id))return null;
+      throw e;
+    }
+    const data=JSON.parse(await unseal(encrypted));
     if(data.id!==id||data.project!==project.key||data.account!==account||!Array.isArray(data.history))throw new Notice('请用原项目和原账号继续任务。');
     return data;
   }

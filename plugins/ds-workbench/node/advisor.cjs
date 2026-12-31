@@ -35,7 +35,9 @@ function intent(s){
   const noCloud=/(?:数据|信息|内容|文件|代码)?(?:不出本机|不出电脑|不许外传|不发往任何云端)|(?:禁止|不得|不要|不可|不许|不能|不准).{0,5}(?:联网|离开(?:本机|电脑)|上云|发往云端|发到云端)|仅限离线|完全离线|只在本机离线|no cloud/i.test(text);
   const off=noCloud||/(?:只用|仅用|仅限|只让|只要)\s*(?:ds|deepseek|本机)|(?:不要|不用|禁止|不准|别|不得|无需|不必|不让|勿|不问|不咨询|不发|不调|不想|不希望|不能|拒绝).{0,10}(?:claude|顾问|尔湾|远端|外发)|不外发|不出本机|本机完成|(?:without|no)\s+claude/i.test(text);
   const explicitly=!off&&/(?:^\/claude\b|^(?:请)?(?:先)?(?:转|转给|切到|切换到|转到|走|转远端)\s*(?:远端|远程)?\s*claude|(?:问|咨询|请|让|叫|给|找|用|交给|调用|听听|征求|参考|求助|ask|consult)\s*(?:一下|下|问|远端|一下远端|远程|一声|个|一问|下远端|\s){0,4}\s*(?:claude(?![a-z])|尔湾|顾问)|^\s*claude\s*[,，:：]|(?:claude|尔湾|顾问)\s*(?:帮忙|来|先|进行|给我)?(?:看|审|复核|评估|分析|判断|给建议|怎么说|有何建议))/i.test(text);
-  return {off,noCloud,explicitly};
+  const solo=/(?:无需|不用|不要|停止|取消|禁止|不必|别)\s*(?:再|继续)?\s*(?:协作|派发|分派|委派|派活|开团队|用团队|用\s*worker)/i.test(text);
+  const reverse=!off&&!solo&&/(?:claude\s*[\d.]*\s*(?:作为|担任|做|当|负责)?\s*(?:主控|主持|主导|主模型|lead)|(?:传回|回传给?|交回|返回给?)\s*claude\s*[\d.]*\s*(?:来|做|继续)?\s*(?:判断|决策|指挥)|(?:对话|主控).{0,12}claude.{0,24}(?:执行.{0,8}(?:ds|deepseek)|(?:ds|deepseek).{0,8}执行))/i.test(text);
+  return {off:off||solo,noCloud,explicitly:explicitly&&!solo,solo,reverse};
 }
 // Strip an explicit address and a clearly separate local handoff only. Ordinary
 // questions (including comparisons of DS and Claude) keep their original wording.

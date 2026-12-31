@@ -2,9 +2,17 @@
 const {randomUUID}=require('node:crypto');
 const {Notice,clip,sensitive,sensitiveReason,contactOnly}=require('./common.cjs');
 
+// 当前引擎只接受本人发起的任务，不支持 Orca 的派发与自动回传。
+const delegation=/(?:^|[.:/_-])(?:start_team|create_worker|send_to_worker|send_to_lead|dispatch_worker|spawn_worker|delegate_task|cindy_orca|orca_worker_bridge)(?:$|[.:/_-])/i;
+function checkTool(name,args){
+  if(delegation.test(name)||(/(?:^|[.:/_-])call_tool$/i.test(name)&&delegation.test(args?.name)))
+    throw new Notice('DS 智能协作不支持派发子任务，未执行。请直接完成本机任务。');
+}
+
 // Accept only loopback bridges attached to the current task by Cindy.
 // No URL, auth header, session token or arbitrary remote connection from a prompt.
 function connect(server,request=fetch){
+  if(delegation.test(server?.name))return null;
   let url;try{url=new URL(server.url);}catch{return null;}
   if(server.type!=='http'||!['http:','https:'].includes(url.protocol)||url.username||url.password||
     !['localhost','127.0.0.1','[::1]'].includes(url.hostname)||!server.name)return null;
@@ -63,7 +71,7 @@ function connect(server,request=fetch){
     for(let i=0;i<12;i++){
       const page=await rpc('tools/list',cursor?{cursor}:{},signal);
       for(const t of page.tools||[]){
-        if(!t?.name||typeof t.name!=='string'||t.name.length>180)continue;
+        if(!t?.name||typeof t.name!=='string'||t.name.length>180||delegation.test(t.name))continue;
         const info={name:t.name,description:clip(t.description||'',800),inputSchema:t.inputSchema||{type:'object'}};
         if(!sensitive(JSON.stringify(info),quiet))tools.push(info);
       }
@@ -72,6 +80,7 @@ function connect(server,request=fetch){
     return tools;
   }
   async function invoke(name,args,signal,secrets=[]){
+    checkTool(name,args);
     const res=await rpc('tools/call',{name,arguments:args},signal);
     const text=res.content?.filter(t=>t.type==='text').map(t=>t.text).join('\n')||JSON.stringify(res.structuredContent||{})||'';
     const protectedValues=[...quiet,...secrets];
@@ -127,4 +136,4 @@ function bridge(servers,request){
   }
   return {available:links.length>0,discover,get:id=>known.get(id)};
 }
-module.exports={connect,bridge};
+module.exports={connect,bridge,checkTool};

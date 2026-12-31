@@ -1,6 +1,7 @@
 'use strict';
 const fs=require('node:fs'),path=require('node:path');
 const {spawn}=require('node:child_process');
+const {checkTool}=require('./mcp.cjs');
 const {Notice,winPS,windowsEnv,clip,privatePath,sensitive,hash,folderId,atomic}=require('./common.cjs');
 const schema=(name,description,properties,required=[])=>({type:'function',function:{name,description,parameters:{type:'object',properties,required,additionalProperties:false}}});
 const str=description=>({type:'string',description});
@@ -31,17 +32,27 @@ const allowedText=(x,min=1,max=180000)=>{
   if(typeof x!=='string'||x.length<min||x.length>max||x.includes('\0'))throw new Notice('工具文本参数不完整或过长。');
   return x;
 };
+class PathIssue extends Notice {
+  constructor(code,message){super(message);this.code=code;}
+}
 function resolveInside(project,relative='.',create=false){
   const root=project.real;
   if(folderId(root).key!==project.key)throw new Notice('项目根目录已经变化。请新建任务。');
   const p=allowedText(relative,1,2048);
-  if(path.isAbsolute(p)||p.includes(':')||privatePath(p)||p.split(/[\\/]/).some(x=>x==='..'||(x!=='.'&&/[. ]$/.test(x))))throw new Notice('请使用项目内的普通相对路径，已拦截私密或越界位置。');
-  const target=path.resolve(root,p),rel=path.relative(root,target);
-  if(path.isAbsolute(rel)||rel==='..'||rel.startsWith('..'+path.sep))throw new Notice('路径超出当前项目。');
+  if(privatePath(p))throw new PathIssue('PRIVATE_PATH','已拦截私密路径，本轮停止。');
+  // 只兼容完整盘符路径，不能借用当前盘符、设备命名空间、数据流或父目录。
+  const drive=/^[A-Za-z]:[\\/]/.test(p);
+  if((path.isAbsolute(p)&&!drive)||(drive?p.slice(2):p).includes(':')||
+     p.split(/[\\/]/).some(x=>x==='..'||(x!=='.'&&/[. ]$/.test(x))))
+    throw new PathIssue('PATH_FORMAT','请使用当前项目内的普通相对路径，不含上级目录或特殊路径。');
+  const rel=path.relative(root,path.resolve(root,p));
+  if(path.isAbsolute(rel)||rel==='..'||rel.startsWith('..'+path.sep))
+    throw new PathIssue('OUTSIDE_PROJECT','目标在当前项目外，未访问。请核实项目根目录或请用户切换项目。不要换工具绕过。');
+  const target=path.resolve(root,rel);
   let cur=root;
   for(const part of rel.split(path.sep).filter(Boolean)){
     cur=path.join(cur,part);
-    try{const st=fs.lstatSync(cur);if(st.isSymbolicLink()||(st.isFile()&&st.nlink>1))throw new Notice('链接文件不能用内置文件工具访问。');}
+    try{const st=fs.lstatSync(cur);if(st.isSymbolicLink()||(st.isFile()&&st.nlink>1))throw new PathIssue('LINK_PATH','链接文件不能用内置文件工具访问。');}
     catch(e){if(create&&e.code==='ENOENT')break;throw e;}
   }
   return target;
@@ -80,7 +91,16 @@ function runPowerShell(project,command,seconds,signal){
   signal.throwIfAborted();
   if(folderId(project.real).key!==project.key)throw new Notice('项目目录已变化。');
   const timeout=Math.min(600,Math.max(1,Number.isFinite(seconds)?seconds:90))*1000;
-  const source="$ProgressPreference='SilentlyContinue'; $ErrorActionPreference='Stop'; [Console]::OutputEncoding=[Text.UTF8Encoding]::new($false); $OutputEncoding=[Console]::OutputEncoding;\n"+command+"\nif ($null -ne $LASTEXITCODE) {exit $LASTEXITCODE}";
+  // PS 5.1 把重定向的原生 stderr 包装成 NativeCommandError。仅让 cmdlet 默认遇错停止。
+  // 常见的 $p = Start-Process -Wait -PassThru 不更新 LASTEXITCODE。
+  // 仅检查明确赋值且已退出的 Process 对象，绝不按命令输出里的字符串推断成败。
+  const checks=[];
+  for(const [,variable,options] of command.matchAll(/(?:^|[;\n])\s*(\$[a-z_][a-z0-9_]*)\s*=\s*Start-Process\b([^;\r\n]*)/gi)){
+    if(/-Wait\b/i.test(options)&&/-PassThru\b/i.test(options))
+      checks.push('if ('+variable+' -is [Diagnostics.Process] -and '+variable+'.HasExited -and '+variable+'.ExitCode -ne 0) {exit '+variable+'.ExitCode}');
+  }
+  const errors=/(?:2|\*)>/.test(command)?"$PSDefaultParameterValues['*:ErrorAction']='Stop'":"$ErrorActionPreference='Stop'";
+  const source="$ProgressPreference='SilentlyContinue'; "+errors+"; [Console]::OutputEncoding=[Text.UTF8Encoding]::new($false); $OutputEncoding=[Console]::OutputEncoding;\n"+command+'\n'+checks.join('\n')+"\nif ($null -ne $LASTEXITCODE) {exit $LASTEXITCODE}";
   return new Promise((resolve,reject)=>{
     const child=spawn(winPS(),['-NoLogo','-NoProfile','-NonInteractive','-Command',source],{cwd:project.real,env:windowsEnv(),windowsHide:true,stdio:['ignore','pipe','pipe']});
     let size=0,lost=false,timeoutHit=false,closed=false;const chunks=[];
@@ -99,7 +119,8 @@ function runPowerShell(project,command,seconds,signal){
       cleanup();
       const body=Buffer.concat(chunks).toString('utf8');
       const data=body.length>18000?body.slice(0,8500)+'\n…截断…\n'+body.slice(-8500):body;
-      resolve({ok:code===0&&!timeoutHit&&!signal.aborted,exit:code,text:(timeoutHit?'命令已超时':'exit '+code)+'\n'+data+(lost?'\n（达到 500 KiB 采集上限）':'')});
+      const label=timeoutHit?'命令已超时':/\bStart-Process\b/i.test(command)&&!checks.length?'PowerShell exit '+code+'（仅外层，子进程须核对 ExitCode）':'exit '+code;
+      resolve({ok:code===0&&!timeoutHit&&!signal.aborted,exit:code,text:label+'\n'+data+(lost?'\n（达到 500 KiB 采集上限）':'')});
     });
   });
 }
@@ -108,6 +129,7 @@ function describe(name,args,bridge){
   if(name==='call_tool'){
     const tool=bridge.get(args.id);
     if(!tool||!args.arguments||Array.isArray(args.arguments)||typeof args.arguments!=='object')throw new Notice('先查找并选择有效工具及参数。');
+    checkTool(tool.name,args.arguments);
     return {title:tool.name,kind:({Bash:'execute',Read:'read',Write:'edit',Edit:'edit'})[tool.name]||'other',rawInput:args.arguments};
   }
   if(!Object.hasOwn(desc,name))throw new Notice('本轮未开放该工具。');
@@ -169,4 +191,4 @@ async function local(name,args,ctx){
     default:throw new Notice('本轮未开放该工具。');
   }
 }
-module.exports={definitions,describe,local,resolveInside,runPowerShell,writeStamp};
+module.exports={definitions,describe,local,resolveInside,runPowerShell,writeStamp,PathIssue};

@@ -2,7 +2,7 @@
   "schemaVersion": 3,
   "id": "ds-workbench",
   "name": "DS 智能协作",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "minCindyVersion": "0.1.216",
   "description": "用自己的 DeepSeek API 读写项目、运行终端和调用 Cindy 工具。内置个人 SSH 接入向导，可按项目授权尔湾或个人 SSH 文字顾问。模型调用消耗相应额度。仅支持本人 Windows x64。",
   "launch": "resident",
@@ -30,5 +30,5 @@
     "title": "DS 智能协作",
     "html": "panel.html"
   },
-  "releaseNotes": "网页批量读取时，隔离只命中邮箱或疑似手机号的页面，保留其他结果。用「跳过受限项，」开头可略过未执行的受限参数，凭据等高风险仍暂停。单独发送「顾问状态」可查看本机授权、项目预算和上一轮咨询情况。"
+  "releaseNotes": "修复路径报错中止整轮、历史消息误触发顾问和 PowerShell 警告误判。达到 36 次上限后保存脱敏进度，可发送「继续」。旧存档缺失时可确认后重新开始。支持「当前项目」「你是什么模型」「无需协作」和「恢复协作」。DS 负责执行，Claude 仅提供文字建议，不支持 Orca 派发。"
 }
