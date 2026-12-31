@@ -4,7 +4,7 @@
 
 | 插件 | 适合的使用方式 |
 |---|---|
-| [DS 智能协作](plugins/ds-workbench/README.md) · 0.2.2 试用 | 在电脑或本人手机上使用 DeepSeek API 编程，由 Windows 电脑读写项目、运行 PowerShell 和调用当前任务提供的工具。Claude 只给文字建议，每个项目可设置每日上限或不限次。 |
+| [DS 智能协作](plugins/ds-workbench/README.md) · 0.2.3 试用 | 在电脑或本人手机上使用 DeepSeek API 编程。可以先请 Claude 给出文字建议，再由 DS 在 Windows 上读写项目、运行 PowerShell 和调用本轮工具。每个项目可设置每日上限或不限次。 |
 | [个人 SSH · 本机文件](plugins/personal-ssh-files/README.md) · 1.3.0 | 通过 SSH 使用本人登录的 Claude Code，在每次确认后编辑本机文件。终端关闭。 |
 
 ## DS 智能协作
