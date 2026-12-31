@@ -3,13 +3,13 @@ const path=require('node:path'),os=require('node:os'),fs=require('node:fs');
 const readline=require('node:readline');
 const {randomUUID}=require('node:crypto');
 const {MODELS,version,Notice,root,folderId,apiKey,hash,validKey,saveKey}=require('./common.cjs');
-const {state}=require('./state.cjs');
+const {personalState}=require('./state.cjs');
 const {models}=require('./deepseek.cjs');
 const {catalog,installed}=require('./advisor.cjs');
 const {createSSH,routeFrom}=require('./ssh-route.cjs');
 const pairing=require('./pairing.cjs');
 const guide=require('./guide.cjs').createGuide();
-const db=state();
+const db=personalState();
 const {filter}=require('./control.cjs');
 const control=require('./managed.cjs').manager(db);
 const permitted=async route=>filter(await catalog(route),(await db.management.current())?.policy);
@@ -46,10 +46,10 @@ async function snapshot(){
   try{installed();irvine=true;}catch{}
   const ssh=await guide('view');
   return {version,supported,accounts:[...accounts.values()].map(x=>({id:x.id,name:x.name})),current,
-    irvine,ssh,usage:db.summary()};
+    irvine,ssh,personal:db.personal,usage:db.summary()};
 }
 async function handle(method,p){
-  if(method==='status')return {supported,models:MODELS,version};
+  if(method==='status')return {supported,models:MODELS,version,personal:db.personal};
   if(method==='accountStatus'){
     const key=await apiKey(p.accountDir);const id=remember(key,p.accountDir);
     if(!id)return {state:'signed-out'};
@@ -107,7 +107,7 @@ async function handle(method,p){
     const site=p.site==='irvine'?'irvine':routeFrom();
     const available=await permitted(site==='irvine'?installed():createSSH(site));
     if(!available.some(m=>m.id===p.model))throw new Notice('所选模型不可用，请先检测。');
-    await db.grant(choice.project,hash(key),p.model,p.limit,site,p.includeSubdirs,p.literature,p.ccRole);
+    await db.grant(choice.project,hash(key),p.model,'unlimited',site,p.includeSubdirs,p.literature,p.ccRole);
     return {usage:db.summary()};
   }
   if(method==='revoke'){

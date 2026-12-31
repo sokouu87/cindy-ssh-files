@@ -18,13 +18,14 @@
 <section id="desk">
   <article class="hero">
     <div class="spread"><span class="eyebrow">本机助手</span><span class="badge" id="ready">检测中</span></div>
-    <h2>用 DS 开始编程</h2>
-    <p>选项目和「DS 智能协作 · Flash」或 Pro。本人可从电脑或 Cindy 手机端续聊，文件和命令都在这台电脑上执行。任务权限由 Cindy 控制。</p>
+    <h2>处理文件和代码</h2>
+    <p>打开项目，选择「DS 智能协作 · Flash」或 Pro。文件、PowerShell 和 Cindy 工具在这台电脑执行，电脑和手机可接着用。</p>
     <div class="row"><button class="primary" data-action="dsCheck">检查 DS 连接</button><button data-action="settings">管理 API 账号</button></div>
     <p class="small" id="dsText">推理经过 DeepSeek API。文件操作、PowerShell 和本轮授权的工具在本机运行。</p>
   </article>
   <article><div class="spread"><h2>Claude Code 协作</h2><span class="badge" id="grantCount">按项目授权</span></div>
-    <p>个人 SSH 支持 CC 主导，遇阻向 DS 求助。可在任务开头点名模型，或说「只用 DS」。</p>
+    <p id="personalTip">个人 SSH 配对后，本机项目默认由 CC 主导。遇阻可向 DS 求助。只想用 DS 时，在任务里写「只用 DS」。</p>
+    <p class="small">任务、附图、近期同项目对话和相关工具结果会发给所用云端模型。代码、文件名、邮箱和编号保留原文。个人模式请求自动审批，实际以 Cindy 当前会话为准。命令使用当前 Windows 用户权限。请只打开可信项目。</p>
     <div class="item"><div><b>个人 SSH</b><p id="sshState">检查配对中…</p></div><button data-tab="ssh">接入或复查</button></div>
     <div class="item"><div><b>尔湾 · 已有终端</b><p id="oldState">检查安装中…</p></div><button data-action="old">检测目录</button></div>
     <p class="small" id="last"></p>
@@ -32,9 +33,9 @@
   </article>
   <details><summary>怎么试第一轮</summary>
    <ol><li>先建一个空白项目，试试「只用 DS，新建 hello.py 并运行，告诉我真实输出」。</li>
-   <li>选个人 SSH 和「CC 主导」，确认项目授权后发送「顾问状态」，再提出任务。</li>
+   <li>已完成个人 SSH 配对可直接说「用 Opus 5.6 找出测试失败的原因，修好后复跑」。发「顾问状态」可核对本项目分工。</li>
    <li>输入「不要问 Claude，只检查这个文件」。在本机用量核对没有新增咨询。</li></ol>
-   <p>「全部允许」会让命令获得当前 Windows 用户可用的权限。PowerShell 能访问项目外部。仅对可信项目开启。初版支持文字输入。</p>
+   <p>要先检查再决定，选「计划模式」。要先看操作内容，选「默认权限」。只在可信任务中需要最大权限时，在输入框下方选择「完全访问」。命令可能访问项目外的文件。</p>
   </details>
 </section>
 <section id="ssh" hidden>
@@ -43,6 +44,7 @@
     <article><div class="spread"><h2 id="sshTitle">连接个人 SSH</h2><span class="badge" id="sshStep">检测中</span></div>
       <div id="track" aria-hidden="true"><span></span><span></span><span></span><span></span></div>
       <p id="sshInfo"></p>
+      <p class="small">配对后，本人本机项目默认由 Claude Code 处理。任务相关原文和工具结果会发送给 Claude。已有项目设置、撤销记录和主控策略优先。</p>
       <div id="needs" hidden><p id="needText"></p><button id="install" data-action="node-install" hidden>打开 WinGet 安装 Node.js</button></div>
       <div id="joinFields" hidden><label for="inviteLine">邀请</label><input id="inviteLine" placeholder="CINDY-INVITE 主机地址 22" autocomplete="off" spellcheck="false" maxlength="512">
       <p class="small">填写个人 SSH 1.3.0 邀请，或按上面格式手填地址和端口。只连接你信任的服务器。</p><button data-action="inspectInvite">核对地址</button></div>
@@ -58,7 +60,7 @@
         <label class="tick" id="renewRow" hidden><input type="checkbox" id="renewLogin">重新登录本人 Claude（登录过期时勾选）</label>
         <button id="finish" class="primary" data-action="finish" disabled>打开本机窗口完成登录</button>
       </div>
-      <div class="row"><button data-action="sshCheck" id="sshCheck" hidden>检查连接与订阅</button><button data-tab="grant" id="toGrant" hidden>授权项目</button><button data-action="sshRefresh">重新检测</button></div>
+      <div class="row"><button data-action="sshCheck" id="sshCheck" hidden>检查连接与订阅</button><button data-tab="grant" id="toGrant" hidden>项目设置</button><button data-action="sshRefresh">重新检测</button></div>
       <p id="sshResult" class="small"></p>
     </article>
     <details><summary>原来已经装过个人 SSH 插件</summary><p>同一个 Windows 用户可沿用原密钥和已核对的主机记录。首次使用请完成一次登录和纯文字检查。无需重新开户或安装文件桥。一个 Windows 用户沿用一个个人 SSH 配置。</p><p>仅在点击后打开 Windows 交互窗口。创建的私钥留在这台电脑。若需要启动密钥代理，Windows 会另行询问。关闭窗口后可重新检测并继续。</p></details>
@@ -81,28 +83,27 @@
   </div>
 </section>
 <section id="grant" hidden>
-  <article><h2>项目分工与授权</h2><p>选择项目和主导模型。旧项目沿用原授权，重新确认后才变更。</p>
+  <article><h2>项目分工与授权</h2><p>只在需要更改默认模型、主导方或子目录范围时设置。原有分工和撤销记录继续生效。</p>
     <label for="account">DeepSeek 账号</label><select id="account"></select>
     <div id="siteChoice"><label for="site">Claude 连接</label><select id="site"><option value="irvine">尔湾 · 旧终端</option><option value="ssh">个人 SSH · 本机配对</option></select></div>
     <div class="row"><button data-action="check" id="loadModels">检查顾问连接</button></div>
     <p id="linkNote" class="small">读取模型目录或核验登录不会向 Claude 提问。</p>
-    <div class="inputs"><label>默认 Claude<select id="model" disabled></select></label><label>每天最多几次<input type="number" id="limit" min="1" max="100" step="1" value="5"></label></div>
-    <label class="tick"><input type="checkbox" id="unlimited">每日不限次，仍计入 Claude 订阅用量</label>
-    <label class="tick"><input type="checkbox" id="includeSubdirs">包含子目录，与本项目共用每日额度</label>
-    <p class="small">勾选后，当前和今后新增的子项目可向同一顾问发送必要片段。单独授权的子项目沿用自己的设置，已撤销的项目不会自动继承。</p>
+    <label>默认 Claude<select id="model" disabled></select></label>
+    <label class="tick"><input type="checkbox" id="includeSubdirs">子目录沿用这项设置</label>
+    <p class="small">不勾选时，下级目录需单独授权。单独设置和撤销记录优先。</p>
     <div id="ccOptions" hidden>
       <label for="ccRole">谁来主导</label>
       <select id="ccRole"><option value="text">DS 主导</option><option value="lead">CC 主导</option></select>
       <p class="small" id="ccScope"></p>
     </div>
     <p class="small" id="modelTip"></p>
-    <p class="small">每轮最多启动一次 Claude 会话。联系方式会脱敏，仍请避免授权敏感项目。</p>
+    <p class="small">个人任务不限次数，服务商按实际使用量计费。原图直接交给 Claude 或 DeepSeek Flash，Pro 由 Flash 协助看图。</p>
     <button data-action="pick" id="pick" disabled>选择项目文件夹</button>
     <div id="consent" hidden><p id="choice" class="mono"></p><p id="policy"></p>
     <div class="row"><button class="primary" data-action="grant">确认授权此项目</button><button data-action="cancelGrant">取消</button></div>
     <div id="inheritChoice" hidden><p id="inheritNote" class="small"></p><button data-action="inherit">改用上级授权</button></div></div>
   </article>
-  <article><h2>已授权项目</h2><div id="grants"></div><p class="small">重复选择同一目录可更换顾问或调整上限。撤销只阻止后续发送，当天用量保留。说「只用 DS」可以停用本轮顾问。</p></article>
+  <article><h2>项目记录</h2><div id="grants"></div><p class="small">已用过个人 SSH 的项目会在此显示。撤销后，该目录不再自动使用 Claude。再次选择项目可重新授权。当天用量保留。</p></article>
 </section>
 <section id="usage" hidden>
   <article id="weekly">
@@ -150,7 +151,7 @@
     <button data-copy="outgoing">复制本机快照</button>
     <label>其他电脑的快照<textarea id="incoming" rows="3" maxlength="60000" placeholder="粘贴本周快照，仅保存在本机"></textarea></label>
     <button class="primary" data-action="importReport">导入并更新</button>
-    <p class="small">本周汇总按周一切换，周额度另保留最近七天的快照。数据不会自动同步，也不影响项目授权或每日上限。</p>
+    <p class="small">本周汇总按周一切换，周额度另保留最近七天的快照。数据不会自动同步，也不影响项目授权。</p>
   </article>
 </section>
 <section id="control" hidden>
@@ -164,7 +165,7 @@
     <p class="small">默认只监听 127.0.0.1:17864。直连额外监听本机 Tailscale 地址的 HTTPS 17865 端口，不修改防火墙。策略只约束已加入的 DS 插件。主控离线时新咨询停止，DS 仍可使用。</p>
     <div id="deviceList"></div>
     <details id="removedList" hidden><summary>已移除及换机记录</summary><div id="removedRows"></div></details>
-    <p class="small">主控先保存策略，终端下次心跳确认。普通暂停允许在途咨询完成。立即断开会尝试中止客户端等待，无法撤回已发送内容。自检调用 DS 和 Claude 并消耗一次项目预算，离线不排队。刷新可查看结果。</p>
+    <p class="small">主控先保存策略，终端下次心跳确认。普通暂停允许在途咨询完成。立即断开会尝试中止客户端等待，无法撤回已发送内容。自检会使用 DS 和 Claude 的服务用量，离线不排队。刷新可查看结果。</p>
   </article>
   <article><h2>这台电脑</h2><p id="managedStatus"></p>
     <div id="manageJoin">

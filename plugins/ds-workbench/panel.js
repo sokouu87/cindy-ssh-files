@@ -57,14 +57,14 @@ function usage(data){
   const {projects,last}=data;
   badge('grantCount',projects.length+' 个项目',projects.length>0);
   const list=$('grants');list.replaceChildren();
-  if(!projects.length)row(list,'还没有授权','本机 DS 照常使用。此时没有项目可以自动咨询 Claude。');
+  if(!projects.length)row(list,'还没有项目记录','配对后可以直接工作。用过的项目会出现在这里。');
   for(const p of projects){
     const b=document.createElement('button');b.textContent='撤销';b.dataset.action='revoke';b.dataset.key=p.key;
     const count=p.limit==='unlimited'?p.used+' 次 · 每日不限次':p.used+' / '+p.limit+' 次';
-    row(list,p.name,routeName(p.site)+' · '+names[p.model]+(p.ccRole==='lead'?' · CC 主导':p.ccRole==='research'?' · DS 主导，CC 仅联网查文献':p.literature?' · DS 主导，保留原调研授权':' · DS 主导')+' · 今日 '+count+' · '+(p.includeSubdirs?'包含子目录，共用额度':'仅此目录'),b);
+    row(list,p.name,(p.automatic?'自动 · ':'')+routeName(p.site)+' · '+names[p.model]+(p.ccRole==='lead'?' · CC 主导':p.ccRole==='research'?' · DS 主导，CC 仅联网查文献':p.literature?' · DS 主导，保留原调研授权':' · DS 主导')+' · 今日 '+count+' · '+(p.includeSubdirs?'包含子目录':p.automatic?'按本机默认':'仅此目录'),b);
   }
   set('last',last?'上次咨询 · '+routeName(last.site)+' · '+new Date(last.ts).toLocaleString('zh-CN')+' · '+
-    (last.status==='ok'?'收到回复':last.code==='LOGIN_REQUIRED'?'登录已过期，请在新机接入中重新登录本人 Claude':last.code==='DENIED'?'请求被拒绝，请检查 Claude 登录和终端的模型权限':last.status==='not-sent'?'未发送':last.status==='reserved'?'等待回执':'结果未知，未重发'):'');
+    (last.status==='ok'?'收到回复':last.code==='SUBSCRIPTION_LIMIT'?'Claude 订阅已达上限，本次未计入项目额度':last.code==='SUBSCRIPTION_PARTIAL'?'Claude 订阅已达上限，请核对已执行的步骤':last.code==='LOGIN_REQUIRED'?'登录已过期，请在新机接入中重新登录本人 Claude':last.code==='DENIED'?'请求被拒绝，请检查 Claude 登录和终端的模型权限':last.status==='not-sent'?'未发送':last.status==='reserved'?'等待回执':'结果未知，未重发'):'');
 }
 function clearChoice(){choice=null;shown('consent',false);}
 function roleNote(role){
@@ -82,9 +82,9 @@ function chooseRole(){
 }
 function resetModels(keepRole=false){
   shown('ccOptions',$('site').value==='ssh');
-  set('modelTip',$('site').value==='ssh'?'例如「用 Opus 5.6 检查项目」，仅本轮有效。换系列需经 Cindy 审批。说「只用 DS」可跳过 Claude。':'旧尔湾连接仅支持文字咨询，不能锁定具体版本。');
+  set('modelTip',$('site').value==='ssh'?'例如「用 Opus 5.6 检查项目」，仅本轮有效。项目默认模型保持不变。说「只用 DS」可跳过 Claude。':'旧尔湾连接仅支持文字咨询，不能锁定具体版本。');
   if(keepRole!==true||$('site').value!=='ssh'){
-    $('ccRole').value='text';
+    $('ccRole').value=$('site').value==='ssh'?'lead':'text';
   }
   chooseRole();
   clearChoice();checked='';$('model').replaceChildren(option('','请先检测'));$('model').disabled=true;$('pick').disabled=true;
@@ -130,7 +130,8 @@ function renderSSH(s){
 async function refreshSSH(recheck=true){renderSSH(await rpc('sshView',{recheck}));}
 async function refresh(){
   const data=await rpc('view');
-  set('version',data.version);set('build','按项目选择 CC 或 DS 主导');
+  set('version',data.version);set('build','文件、编程与联网');
+  set('personalTip',data.personal?(data.ssh.ready?'个人 SSH 已配对。新项目由 CC 主导，遇阻请 DS 协助。':'未完成个人 SSH 配对，当前可用 DS。配对后新项目由 CC 主导。')+'说「只用 DS」可跳过 CC。':'受管设备按主控策略和项目授权协作。');
   const prev=$('account').value;
   $('account').replaceChildren(...data.accounts.map(a=>option(a.id,a.name)));
   if(data.accounts.some(a=>a.id===prev))$('account').value=prev;
@@ -392,24 +393,21 @@ async function action(act,button){
   }
   if(act==='pick'){
     if(checked!==$('site').value)throw Error('请先核对连接。');
-    const limit=$('unlimited').checked?'unlimited':Number($('limit').value);
-    if(limit!=='unlimited'&&(!Number.isInteger(limit)||limit<1||limit>100))throw Error('每天上限需为 1 到 100 的整数。');
-    const cfg={site:checked,ccRole:$('ccRole').value,account:$('account').value,model:$('model').value,limit,includeSubdirs:$('includeSubdirs').checked};
+    const cfg={site:checked,ccRole:$('ccRole').value,account:$('account').value,model:$('model').value,includeSubdirs:$('includeSubdirs').checked};
     const r=await rpc('pick',{account:cfg.account});
     if(r.cancelled){clearChoice();info('已取消选择，没有新增授权。');return;}
     choice={...cfg,ticket:r.ticket};
-    const cap=limit==='unlimited'?'每日不限次，仍计入 Claude 订阅用量':'每天最多 '+limit+' 次';
-    set('choice',r.path);set('policy',roleNote(cfg.ccRole)+'将允许'+(cfg.includeSubdirs?'这个项目及其子目录':'仅这个项目')+'按需把问题和必要片段发送给 '+routeName(cfg.site)+' '+names[cfg.model]+'，'+(cfg.includeSubdirs?'共用额度，':'')+cap+'。单次改用其他系列需经 Cindy 审批，沿用项目额度。');
+    set('choice',r.path);set('policy',roleNote(cfg.ccRole)+'将允许'+(cfg.includeSubdirs?'这个项目及其子目录':'仅这个项目')+'向 '+routeName(cfg.site)+' '+names[cfg.model]+' 发送任务所需原文。每日不限次，服务商用量照常计算。');
     shown('inheritChoice',!!r.parent);
-    if(r.parent)set('inheritNote',roleNote(r.parent.ccRole)+'或移除此项目单独设置，改用上级 '+r.parent.name+' 的 '+routeName(r.parent.site)+' '+names[r.parent.model]+'，与上级共用'+(r.parent.limit==='unlimited'?'不限次额度':'每天 '+r.parent.limit+' 次额度')+'。'+(r.parent.literature&&!r.parent.ccRole?'保留上级原有调研授权。':''));
+    if(r.parent)set('inheritNote',roleNote(r.parent.ccRole)+'也可移除此项目的单独设置，沿用上级 '+r.parent.name+' 的 '+routeName(r.parent.site)+' '+names[r.parent.model]+'。'+(r.parent.literature&&!r.parent.ccRole?'保留上级原有调研授权。':''));
     shown('consent');return;
   }
   if(act==='cancelGrant'){clearChoice();return;}
   if(act==='grant'||act==='inherit'){
     if(!choice)throw Error('请先选择项目。');
     const p=choice;clearChoice();const r=await rpc('grant',{...p,inherit:act==='inherit'});
-    $('includeSubdirs').checked=false;$('ccRole').value='text';chooseRole();
-    $('unlimited').checked=false;$('limit').disabled=false;
+    $('includeSubdirs').checked=false;$('ccRole').value=$('site').value==='ssh'?'lead':'text';chooseRole();
+
     usage(r.usage);info(act==='inherit'?'已改用上级授权，发送「顾问状态」即可核对。':'已授权。回到这个项目的 DS 任务即可使用。');return;
   }
   if(act==='revoke'){const r=await rpc(act,{key:button.dataset.key});usage(r.usage);info('已撤销，后续咨询将停下。');return;}
@@ -454,8 +452,7 @@ $('receipt').oninput=clearPin;
 $('site').onchange=resetModels;
 $('ccRole').onchange=chooseRole;
 $('account').onchange=()=>{clearChoice();$('pick').disabled=!checked||!$('account').value;};
-$('model').onchange=clearChoice;$('limit').oninput=clearChoice;
-$('unlimited').onchange=()=>{clearChoice();$('limit').disabled=$('unlimited').checked;};
+$('model').onchange=clearChoice;
 $('includeSubdirs').onchange=clearChoice;
 $('host').oninput=$('port').oninput=()=>shown('invitation',false);
 $('pubIn').oninput=()=>{shown('admin',false);$('script').value='';};

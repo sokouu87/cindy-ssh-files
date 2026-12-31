@@ -2,9 +2,9 @@
   "schemaVersion": 3,
   "id": "ds-workbench",
   "name": "DS 智能协作",
-  "version": "1.1.2",
+  "version": "1.2.0",
   "minCindyVersion": "0.1.216",
-  "description": "用自己的 DeepSeek API 读写项目、运行终端和调用 Cindy 工具。内置个人 SSH 接入向导，支持 Claude Code 主导本机任务、联网调研和按需请 DS 协助。模型调用消耗相应额度。仅支持本人 Windows x64。",
+  "description": "个人 SSH 配对后，Claude Code 主导 Windows 本机项目，可读改文件、运行测试、看图和联网。DeepSeek 协助核查并在需要时接手。任务资料发送给所用云端模型，按服务商用量计费。",
   "launch": "resident",
   "entry": "main.js",
   "node": {
@@ -18,7 +18,7 @@
     {
       "id": "ds-router",
       "name": "DS 智能协作",
-      "description": "按项目选择 Claude Code 或 DS 主导，使用 Cindy 审批。",
+      "description": "已配对的个人项目由 Claude Code 主导，可说「只用 DS」。",
       "protocol": "acp",
       "entry": "node/agent.cjs"
     }
@@ -30,5 +30,5 @@
     "title": "DS 智能协作",
     "html": "panel.html"
   },
-  "releaseNotes": "混合换行文件可以局部编辑，文件不存在、路径为目录或缺少指纹时提前提示。区分拒绝操作、撤权和文件变化。保存模型选择，修复会话恢复和段落分隔。咨询成功后，文件路径错误和只读查询失败可以在当前轮纠正。"
+  "releaseNotes": "已配对的个人新项目默认 CC 主导。插件请求自动审批，实际以 Cindy 会话权限为准。沿用已有项目选择、撤销和主控策略。任务相关原文、附图和工具结果会发给使用的模型。取消个人项目每日次数和固定轮数限制。新增拖入文件、看图、批量整理和断线接续。Claude 未开始且服务不可用时，允许 DS 接手。说「只用 CC」可禁止转交。"
 }

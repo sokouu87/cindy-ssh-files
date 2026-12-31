@@ -7,7 +7,7 @@ function refresh(){
     try{
       const r=await cindy.node.request({method:'status',params:{},timeoutMs:10000});
       if(r?.ok===false||!r?.result?.supported)throw Error('runtime');
-      item.available=true;item.version=r.result.version;item.models=r.result.models;
+      item.available=true;item.defaultMode=r.result.personal?'auto':'default';item.version=r.result.version;item.models=r.result.models;
       item.accounts={methods:[{id:'api-key',label:'DeepSeek API Key',kind:'secret',secretLabel:'DeepSeek API Key'}]};
     }catch{item.message='请检查 Windows x64 本机运行环境，重新启用 DS 智能协作。';}
     const res=await fetch('/harnesses',{method:'PUT',body:JSON.stringify({harnesses:[item]})});

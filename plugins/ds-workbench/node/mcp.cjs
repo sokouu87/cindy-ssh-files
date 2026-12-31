@@ -1,6 +1,6 @@
 'use strict';
 const {randomUUID}=require('node:crypto');
-const {Notice,clip,sensitive,sensitiveReason,contactOnly,redactContacts}=require('./common.cjs');
+const {Notice,visibleMaterial,clip,sensitive,sensitiveReason,contactOnly,redactContacts}=require('./common.cjs');
 
 // 当前引擎只接受本人发起的任务，不支持 Orca 的派发与自动回传。
 const delegation=/(?:^|[.:/_-])(?:start_team|create_worker|send_to_worker|send_to_lead|dispatch_worker|spawn_worker|delegate_task|cindy_orca|orca_worker_bridge)(?:$|[.:/_-])/i;
@@ -83,8 +83,25 @@ function connect(server,request=fetch){
     checkTool(name,args);
     const res=await rpc('tools/call',{name,arguments:args},signal);
     const text=res.content?.filter(t=>t.type==='text').map(t=>t.text).join('\n')||JSON.stringify(res.structuredContent||{})||'';
-    const protectedValues=[...quiet,...secrets];
+    const protectedValues=Object.assign([...quiet,...secrets],{personal:secrets.personal});
     let reason=sensitiveReason(text,protectedValues);
+    // Preserve the server's success/error receipt even when part of its
+    // response cannot be returned. Decode JSON escapes before checking it.
+    if(secrets.personal){
+      let value=text;
+      if(/^\s*[\[{]/.test(text)){
+        try{
+          let hidden=false;
+          const decoded=JSON.parse(text,(k,v)=>{
+            if(sensitive(k,protectedValues))hidden=true;
+            return typeof v==='string'?visibleMaterial(v,protectedValues).text:v;
+          });
+          value=hidden?'〔返回内容已隐藏〕':JSON.stringify(decoded);
+        }catch{/* Plain text starting with a bracket. */}
+      }
+      const shown=visibleMaterial(value,protectedValues);
+      return {ok:!res.isError,text:shown.opaque?'〔已收到工具回执，返回内容已隐藏〕':shown.text};
+    }
     const read=server.name==='cindy_browser'&&name==='call_tool'&&args?.name==='browser'&&args.args?.action==='read';
     const stop=why=>{throw new Notice((read?'网页读取':'Cindy 工具')+'结果包含敏感内容（'+why+'），已暂停，未转交模型。');};
     if(reason&&!contactOnly(reason))stop(reason);

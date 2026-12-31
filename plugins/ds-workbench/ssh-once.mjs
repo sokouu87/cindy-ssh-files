@@ -31,12 +31,15 @@ export function runSshOneShot(config,command,options={}){
     const disconnected=new AbortController();
     const active=signal?AbortSignal.any([signal,disconnected.signal]):disconnected.signal;
     const fail=err=>{failed??=err;disconnected.abort();child.kill();};
-    function dispatch(line){
+    const continuous=!!(options.exchange&&options.continuous);
+    function dispatch(line,consumed){
+      // Bound unread frames, not the sum of an active conversation.
       pending=pending.then(async()=>{
         if(failed)return;
         active.throwIfAborted();guard?.();
         if(finished)throw Error('结果后出现额外消息。');
         const reply=await options.exchange(JSON.parse(line),active);
+        if(continuous){bytes-=consumed;timer.refresh();}
         active.throwIfAborted();guard?.();
         if(reply?.end){finished=true;child.stdin.end();}
         else if(reply)child.stdin.write(JSON.stringify(reply)+'\n');
@@ -51,11 +54,13 @@ export function runSshOneShot(config,command,options={}){
     if(!marker)child.stdin.end();
     child.stdout.on('data',b=>{
       if(failed)return;
+      if(continuous)timer.refresh();
       stdout+=decoder.write(b);
       if((bytes+=b.length)>maxOutputBytes)return fail(Error('SSH 响应过大。'));
       if(marker&&!bodySent&&stdout.includes('\n')){
         const eol=stdout.indexOf('\n');
         if(stdout.slice(0,eol)!==marker){failed=Error('SSH 握手未通过。');child.kill();return;}
+        if(continuous)bytes-=Buffer.byteLength(stdout.slice(0,eol+1));
         stdout=stdout.slice(eol+1);
         try{
           signal?.throwIfAborted();guard?.();
@@ -66,8 +71,9 @@ export function runSshOneShot(config,command,options={}){
       if(options.exchange&&bodySent){
         let end;
         while((end=stdout.indexOf('\n'))!==-1){
+          const consumed=continuous?Buffer.byteLength(stdout.slice(0,end+1)):0;
           const line=stdout.slice(0,end).trim();stdout=stdout.slice(end+1);
-          if(line)dispatch(line);
+          if(line)dispatch(line,consumed);else if(continuous)bytes-=consumed;
         }
       }
     });

@@ -4,7 +4,7 @@ const {randomUUID}=require('node:crypto');
 const {Notice,MODELS,version,folderId,apiKey,hash}=require('./common.cjs');
 const {turn,statusError,acceptsLocalOwner}=require('./turn.cjs');
 const {bridge}=require('./mcp.cjs');
-const {state}=require('./state.cjs');
+const {state,personalState}=require('./state.cjs');
 const argv=process.argv.slice(2);
 const idx=argv.indexOf('--cindy-account-dir');
 const accountDir=idx<0?undefined:argv[idx+1];
@@ -22,19 +22,21 @@ const pending=new Map();
 function emit(msg){if(!process.stdout.destroyed)process.stdout.write(JSON.stringify({jsonrpc:'2.0',...msg})+'\n');}
 function update(sessionId,update){emit({method:'session/update',params:{sessionId,update}});}
 function cancelPermissions(){for(const finish of [...pending.values()])finish(false);}
-function permission(s,signal,toolCall){
-  if(signal.aborted||s.mode==='plan')return Promise.resolve(false);
+function permission(s,signal,toolCall,gate,routine=false){
+  const canAsk=()=>s.mode!=='plan'||(routine&&['read','search'].includes(toolCall.kind));
+  if(signal.aborted||!canAsk())return Promise.resolve(false);
   const id='perm-'+randomUUID(),epoch=s.permissions;
   return new Promise(resolve=>{
     const onCancel=()=>finish(false);
     function finish(yes){
       pending.delete(id);signal.removeEventListener('abort',onCancel);clearTimeout(timer);
-      resolve(yes&&epoch===s.permissions&&s.mode!=='plan'&&!signal.aborted);
+      resolve(yes&&epoch===s.permissions&&canAsk()&&!signal.aborted);
     }
     const timer=setTimeout(onCancel,600000);
     signal.addEventListener('abort',onCancel,{once:true});
     pending.set(id,finish);
-    emit({id,method:'session/request_permission',params:{sessionId:s.id,toolCall,options:[
+    emit({id,method:'session/request_permission',params:{sessionId:s.id,toolCall,
+      ...(gate?.turnId?{_meta:{permissionGate:{turnId:gate.turnId,...(routine?{routine:true}:{})}}}:{}),options:[
       {optionId:'allow-once',kind:'allow_once',name:'允许本次'},{optionId:'reject-once',kind:'reject_once',name:'拒绝'}
     ]}});
   });
@@ -52,8 +54,8 @@ async function handle(x){
     if(method==='initialize'&&phase==='start'){
       if(remote||process.platform!=='win32')return fail('此版本仅支持本人的 Windows 本机任务，不能使用远程或访客工作区。');
       phase='ready';
-      return reply({protocolVersion:1,agentCapabilities:{loadSession:true,sessionCapabilities:{close:{},resume:{}},
-        promptCapabilities:{image:false,audio:false,embeddedContext:false},mcpCapabilities:{http:true,sse:false}},
+      return reply({protocolVersion:1,_meta:{permissionGate:{supported:true}},agentCapabilities:{loadSession:true,sessionCapabilities:{close:{},resume:{}},
+        promptCapabilities:{image:!!personalState().personal,audio:false,embeddedContext:false},mcpCapabilities:{http:true,sse:false}},
         authMethods:[],agentInfo:{name:'ds-workbench',title:'DS 智能协作',version}});
     }
     if(['session/new','session/load','session/resume'].includes(method)){
@@ -62,11 +64,11 @@ async function handle(x){
       const project=folderId(p.cwd),key=await apiKey(accountDir);
       if(!key){phase='ready';return fail('请在「DS 智能协作」供应商设置添加 DeepSeek API Key，或配置当前用户的 DEEPSEEK_API_KEY。',-32000);}
       if(phase!=='opening')return fail('任务已经关闭。');
-      const account=hash(key),db=state(),historyDb=accountDir?state(path.join(accountDir,'ds-history')):db;
+      const account=hash(key),db=personalState(),historyDb=accountDir?state(path.join(accountDir,'ds-history')):db;
       const restoring=method!=='session/new';
       const saved=restoring?await historyDb.loadSession(p.sessionId,project,account,{allowMissing:true}):null;
       const s={id:restoring?p.sessionId:randomUUID(),missingHistory:restoring&&!saved,project,account,key,db,historyDb,history:saved?.history||[],model:saved?.model||MODELS[0].id,
-        solo:saved?.solo===true,permissions:0,mode:'default',bridge:bridge(p.mcpServers)};
+        taskLimits:saved?.taskLimits,solo:saved?.solo===true,permissions:0,mode:db.personal?'auto':'default',bridge:bridge(p.mcpServers)};
       if(!restoring)await historyDb.saveSession(s,{createOnly:true});
       if(phase!=='opening')return fail('任务已经关闭。');
       session=s;phase='open';
@@ -94,13 +96,13 @@ async function handle(x){
       return reply({});
     }
     if(method==='_cindy/invalidateSessionPermissions'){
-      s.permissions++;cancelPermissions();if(p.planMode===true)s.mode='plan';return reply({});
+      s.permissions++;delete s.locations;delete s.namedScope;delete s.continueAt;cancelPermissions();if(p.planMode===true)s.mode='plan';return reply({});
     }
     if(['session/set_config_option','session/set_model','session/set_mode'].includes(method)){
       const key=method==='session/set_model'?'model':method==='session/set_mode'?'mode':p.configId;
       const value=p.value??p.modelId??p.modeId;
       if(key==='mode'&&modes.some(m=>m.id===value)){
-        if(value!==s.mode){s.permissions++;cancelPermissions();s.mode=value;}
+        if(value!==s.mode){s.permissions++;delete s.locations;delete s.namedScope;delete s.continueAt;cancelPermissions();s.mode=value;}
       }else if(key==='model'&&MODELS.some(m=>m.id===value)&&!active){
         if(value!==s.model&&!s.missingHistory){
           s.savingModel=s.historyDb.saveSession({...s,model:value});
@@ -116,7 +118,7 @@ async function handle(x){
     const signal=controller.signal;
     const send=data=>{if(!signal.aborted&&session===s)update(s.id,data);};
     try{
-      const result=await turn(s,p,{send,signal,permission:(tool,active=signal)=>permission(s,active,tool)});
+      const result=await turn(s,p,{send,signal,permission:(tool,active=signal,routine=false)=>permission(s,active,tool,p._meta?.permissionGate,routine)});
       return reply(signal.aborted?{stopReason:'cancelled'}:result);
     }catch(e){
       const usage=e.usage?{usage:e.usage}:{};
