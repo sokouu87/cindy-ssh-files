@@ -2,7 +2,7 @@
 const readline=require('node:readline'),path=require('node:path'),fs=require('node:fs');
 const {randomUUID}=require('node:crypto');
 const {Notice,MODELS,version,folderId,apiKey,hash}=require('./common.cjs');
-const {turn,statusError}=require('./turn.cjs');
+const {turn,statusError,acceptsLocalOwner}=require('./turn.cjs');
 const {bridge}=require('./mcp.cjs');
 const {state}=require('./state.cjs');
 const argv=process.argv.slice(2);
@@ -50,14 +50,14 @@ async function handle(x){
   const fail=(message,code=-32602)=>{if(id!=null)emit({id,error:{code,message}});};
   try{
     if(method==='initialize'&&phase==='start'){
-      if(remote||process.platform!=='win32')return fail('此版本仅开放给 Windows 本人桌面任务。');
+      if(remote||process.platform!=='win32')return fail('此版本仅支持本人的 Windows 本机任务，不能使用远程或访客工作区。');
       phase='ready';
       return reply({protocolVersion:1,agentCapabilities:{loadSession:true,sessionCapabilities:{close:{},resume:{}},
         promptCapabilities:{image:false,audio:false,embeddedContext:false},mcpCapabilities:{http:true,sse:false}},
         authMethods:[],agentInfo:{name:'ds-workbench',title:'DS 智能协作',version}});
     }
     if(['session/new','session/load','session/resume'].includes(method)){
-      if(phase!=='ready'||p._meta?.cindy?.hostToolsOnly||p._meta?.cindy?.actor?.kind&&p._meta.cindy.actor.kind!=='owner')return fail('请新建本人本机项目任务。');
+      if(phase!=='ready'||!acceptsLocalOwner(p,{opening:true}))return fail('请新建本人本机项目任务。');
       phase='opening';
       const project=folderId(p.cwd),key=await apiKey(accountDir);
       if(!key){phase='ready';return fail('请在「DS 智能协作」供应商设置添加 DeepSeek API Key，或配置当前用户的 DEEPSEEK_API_KEY。',-32000);}

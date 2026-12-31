@@ -3,7 +3,7 @@ const fs=require('node:fs'),path=require('node:path');
 const {Notice,brainOf,hash,clip,sensitive,privatePath}=require('./common.cjs');
 const pins=require('./irvine-0.20.5.json');
 const errors={
-  NOT_READY:'请确认本机尔湾终端已配对。',OFFLINE:'尔湾暂时离线。',DENIED:'尔湾拒绝了本次访问，请检查终端授权。',
+  NOT_READY:'请确认本机尔湾终端已配对。',OFFLINE:'尔湾暂时离线。',DENIED:'尔湾拒绝了本次请求（DENIED）。请在尔湾先检查 Claude 登录状态，再核对终端的模型权限。无需重新邀请终端。',
   LIMIT:'该终端已经达到上限。',QUOTA:'当前 Claude 额度不足。',LINK_SETUP:'请在尔湾终端检查配对。',STALE:'项目或模型授权已变化。',
   BUSY:'尔湾通道正忙。',LINK_BUSY:'有其他任务占用尔湾通道。',LINK_DOWN:'连接未建立。',CHECKING:'尔湾正在核账，未发新消息。',
   CANCELLED:'本次请求已停止。',UNAVAILABLE:'所选模型暂不可用。'

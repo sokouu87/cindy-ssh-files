@@ -6,9 +6,15 @@ const {definitions,describe,local,writeStamp}=require('./local.cjs');
 const {chat}=require('./deepseek.cjs');
 const brief=/^(?:# (?:Memory Index|Maker Memory)\b|Durable memory lives in |Cindy Orca teams have |In Cindy, finish your turn |插件召回规则：|Full access is enabled\.|<cindy-(?:skills|extra-(?:reference|writable)-directories|directory-grants-update|library-native-read)>|\[Context restored after compaction:)/;
 const embedded=/<\/?(?:cindy[-_:]|skill\b|context\b|thread_context\b|prior_task_context\b|ghost-roster\b|system-reminder\b)|\[(?:\/?Plugin context|Session links note|UI_ACTION_TRIGGER|Referenced (?:conversation|message))\]|(?:cindy(?:-media)?|library|file|xdt-image):\/\/|SESSION_REFERENCE_DATA_V1/i;
+function acceptsLocalOwner(params,{opening=false}={}){
+  const meta=params._meta?.cindy,actor=meta?.actor;
+  if(meta?.hostToolsOnly)return false;
+  // Cindy can open the local session before it attaches the sender to each turn.
+  if(actor===undefined)return opening;
+  return actor?.version===1&&actor.kind==='owner'&&['desktop','mobile'].includes(actor.surface);
+}
 function prompt(params){
-  const actor=params._meta?.cindy?.actor;
-  if((actor&&(actor.kind!=='owner'||(actor.surface&&actor.surface!=='desktop')))||params._meta?.cindy?.hostToolsOnly)throw new Notice('仅接受本人在 Cindy 桌面发起的本机任务。');
+  if(!acceptsLocalOwner(params))throw new Notice('无法确认本人身份或任务来源。请用本人的 Cindy 桌面端或手机端操作这台 Windows 电脑上的本机任务。');
   if(!Array.isArray(params.prompt)||!params.prompt.length||params.prompt.some(b=>b?.type!=='text'||typeof b.text!=='string'))throw new Notice('初版只接收文字。请在项目中指明文件名。');
   const blocks=params.prompt.filter(b=>!brief.test(b.text.trimStart())).map(b=>b.text.trim()).filter(Boolean);
   const text=blocks.join('\n\n');
@@ -59,7 +65,7 @@ async function turn(session,params,io,deps={}){
   if(sensitive(text,secrets))throw new Notice('本轮输入中检测到敏感内容，未发送给 DS 或 Claude。请去掉敏感字段后重试。');
   const approved=scoped&&!flags.off&&db.valid(project,account);
   const requested=flags.explicitly;
-  if(requested&&!approved)throw new Notice(scoped?'需要优先咨询 Claude。当前项目还没授权，请在「DS 智能协作」中选择这个项目后再试。本轮没有改动。':'本轮含额外上下文，无法单独确认发送范围。请单独输入顾问问题。');
+  if(requested&&!approved)throw new Notice(scoped?'当前项目还没授权给 Claude，本轮未发出。请在电脑上打开「DS 智能协作 → 项目授权」，选择已有连接和当前项目，确认后重发问题。只用 DS 可直接继续。':'本轮含额外上下文，无法单独确认发送范围。请单独输入顾问问题。');
   const plan=session.mode==='plan',decide=tracker(),evidence=new Map();
   const speak=content=>send({sessionUpdate:'agent_message_chunk',content:{type:'text',text:content}});
   const notify=(id,status,note)=>send({sessionUpdate:'tool_call_update',toolCallId:id,status,content:[{type:'content',content:{type:'text',text:clip(note,2500)}}]});
@@ -174,4 +180,4 @@ async function turn(session,params,io,deps={}){
   try{await (session.historyDb||db).saveSession(session);}catch{speak('\n\n这次回复已完成，但本机加密续聊记录保存失败。');}
   return {stopReason:'end_turn',...(totals.totalTokens?{usage:totals}:{})};
 }
-module.exports={turn,prompt,tracker,statusError};
+module.exports={turn,prompt,tracker,statusError,acceptsLocalOwner};

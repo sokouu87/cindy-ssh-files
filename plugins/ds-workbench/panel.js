@@ -72,7 +72,7 @@ function usage(data){
   shown('unknown',unknown>0);
   set('unknown',unknown+' 笔咨询在途或结果未知。保留预算名额，不把缺失用量算成零。');
   set('last',last?'上次咨询 · '+routeName(last.site)+' · '+new Date(last.ts).toLocaleString('zh-CN')+' · '+
-    (last.status==='ok'?'收到回复':last.code==='DENIED'?'终端未获授权，请核对主控':last.status==='not-sent'?'未发送':last.status==='reserved'?'等待回执':'结果未知，未重发'):'');
+    (last.status==='ok'?'收到回复':last.code==='DENIED'?'请求被拒绝，请检查 Claude 登录和终端的模型权限':last.status==='not-sent'?'未发送':last.status==='reserved'?'等待回执':'结果未知，未重发'):'');
 }
 function clearChoice(){choice=null;shown('consent',false);}
 function resetModels(){
