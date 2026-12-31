@@ -3,7 +3,7 @@ const os = require('node:os');
 const path = require('node:path');
 const fs = require('node:fs');
 const {createHash,randomUUID} = require('node:crypto');
-const {execFile} = require('node:child_process');
+const childProcess = require('node:child_process');
 const MODELS = [{id:'deepseek-flash',name:'DS 智能协作 · Flash'}, {id:'deepseek-v4-pro',name:'DS 智能协作 · Pro'}];
 const version = require('../ghost.json').version;
 class Notice extends Error {}
@@ -36,7 +36,7 @@ function windowsEnv(){
   return env;
 }
 const winPS = () => path.join(process.env.SystemRoot||'C:\\Windows','System32','WindowsPowerShell','v1.0','powershell.exe');
-function privateCall(operation,input=''){
+function privateCall(operation,input='',retry=true){
   const scripts={
     read:"[Console]::Write([Environment]::GetEnvironmentVariable('DEEPSEEK_API_KEY','User'))",
     seal:'$b=[Convert]::FromBase64String([Console]::In.ReadToEnd());[Console]::Write([Convert]::ToBase64String([Security.Cryptography.ProtectedData]::Protect($b,$null,[Security.Cryptography.DataProtectionScope]::CurrentUser)))',
@@ -45,9 +45,18 @@ function privateCall(operation,input=''){
   if(process.platform!=='win32'||!Object.hasOwn(scripts,operation))throw new Notice('仅支持 Windows 桌面版。');
   return new Promise((resolve,reject)=>{
     const code="$ErrorActionPreference='Stop';Add-Type -AssemblyName System.Security;"+scripts[operation];
-    const child=execFile(winPS(),['-NoProfile','-NonInteractive','-Command',code],{
+    const child=childProcess.execFile(winPS(),['-NoProfile','-NonInteractive','-Command',code],{
       windowsHide:true,env:windowsEnv(),cwd:path.dirname(winPS()),timeout:10000,maxBuffer:4*1024*1024
-    },(err,out)=>err?reject(new Notice('Windows 本人凭据存储暂不可用。')):resolve(out.trim()));
+    },(err,out)=>{
+      if(!err)return resolve(out.trim());
+      // 仅对无副作用的 DPAPI 子进程异常终止做一次原样重试。正常报错和超时直接停止。
+      if(retry&&operation!=='read'&&!err.killed&&Number.isInteger(err.code)&&
+         [0xc0000005,0xe0434352].includes(err.code>>>0)){
+        setTimeout(()=>resolve(privateCall(operation,input,false)),250);
+        return;
+      }
+      reject(new Notice('Windows 本人凭据存储暂不可用。'));
+    });
     child.stdin.on('error',()=>{}); child.stdin.end(input);
   });
 }
@@ -83,9 +92,20 @@ function clip(text,max=12000){
   if(buf.length<=max)return buf.toString();
   return buf.subarray(0,Math.max(0,max-40)).toString('utf8').replace(/\ufffd$/,'')+'\n…（超出上限，已截断）';
 }
-const sensitivePattern=/(?:-----BEGIN (?:[A-Z ]*PRIVATE KEY|OPENSSH)|\b(?:sk-(?:ant-|proj-)?[a-z0-9_-]{15,}|gh[pousr]_[a-z0-9_]{15,}|github_pat_[a-z0-9_]{15,}|AKIA[A-Z0-9]{16}|xox[baprs]-[a-z0-9-]{12,})|(?:^|\s)(?:authorization\s*:\s*|bearer\s+)[a-z0-9_.:\/+-]{6,}|(?:^|\n)\s*(?:set-cookie|cookie)\s*:|(?:password|passwd|private_key|secret|api[_-]?key|access[_-]?token|refresh[_-]?token|口令|密码|令牌)["']?\s*[:=]\s*["']?[^\s"'<>]{5,}|https?:\/\/[^\s\/@]+:[^\s\/@]+@|[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}|(?:^|[^\d])1[3-9]\d{9}(?!\d)|\beyJ[a-z0-9_-]{10,}\.[a-z0-9_-]{6,}\.[a-z0-9_-]{6,})/im;
-const privateText=/(?:\bCINDY-(?:INVITE|OK)\s+|(?:^|\s)ssh-ed25519\s+AAAA|(?:^|[\s'"=\\/])(?:\.env(?:\.\w+)?|\.ssh|id_(?:rsa|ed25519)|\.netrc|\.npmrc|\.aws|\.gnupg)(?:$|[\s'"/\\])|(?:\b(?:SECRET|TOKEN|PASSWORD|PASSWD|API[_-]?KEY)\b|(?:api|client|access|refresh)[_-]?(?:secret|token|key)|密码|口令|验证码|密钥|令牌)["']?\s*(?::|：|=|是)\s*["']?[^\s"'<>]{4,}|(?:^|[^\w])(?:\d{17}[\dxX])(?:[^\w]|$)|-----BEGIN (?!PUBLIC KEY)|\b(?:internal only|confidential|do not share)\b|不得外传|禁止外传|内部机密|涉及隐私)/i;
-const sensitive=(v,secrets=[])=>sensitivePattern.test(v)||privateText.test(v)||secrets.some(s=>s&&s.length>8&&v.includes(s));
+const sensitivePattern=/(?:-----BEGIN (?:[A-Z ]*PRIVATE KEY|OPENSSH)|\b(?:sk-(?:ant-|proj-)?[a-z0-9_-]{15,}|gh[pousr]_[a-z0-9_]{15,}|github_pat_[a-z0-9_]{15,}|AKIA[A-Z0-9]{16}|xox[baprs]-[a-z0-9-]{12,})|(?:^|\s)(?:authorization\s*:\s*|bearer\s+)[a-z0-9_.:\/+-]{6,}|(?:^|\n)\s*(?:set-cookie|cookie)\s*:|(?:password|passwd|private_key|secret|api[_-]?key|access[_-]?token|refresh[_-]?token|口令|密码|令牌)["']?\s*[:=]\s*["']?[^\s"'<>]{5,}|https?:\/\/[^\s\/@]+:[^\s\/@]+@|(?<email>[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,})|(?<phone>(?:^|[^\d])1[3-9]\d{9}(?!\d))|\beyJ[a-z0-9_-]{10,}\.[a-z0-9_-]{6,}\.[a-z0-9_-]{6,})/im;
+const privateText=/(?:(?<invite>\bDS6\.[\w-]{32,}|\bCINDY-(?:INVITE|OK)\s+)|(?:^|\s)ssh-ed25519\s+AAAA|(?:^|[\s'"=\\/])(?:\.env(?:\.\w+)?|\.ssh|id_(?:rsa|ed25519)|\.netrc|\.npmrc|\.aws|\.gnupg)(?:$|[\s'"/\\])|(?:\b(?:SECRET|TOKEN|PASSWORD|PASSWD|API[_-]?KEY)\b|(?:api|client|access|refresh)[_-]?(?:secret|token|key)|密码|口令|验证码|密钥|令牌)["']?\s*(?::|：|=|是)\s*["']?[^\s"'<>]{4,}|(?<identity>(?:^|[^\w])(?:\d{17}[\dxX])(?:[^\w]|$))|-----BEGIN (?!PUBLIC KEY)|\b(?:internal only|confidential|do not share)\b|不得外传|禁止外传|内部机密|涉及隐私)/i;
+// 只返回固定类别，避免把命中值、路径或上下文放进任务记录。
+function sensitiveReason(v,secrets=[]){
+  if(secrets.some(s=>s&&s.length>8&&v.includes(s)))return '凭据';
+  const hit=sensitivePattern.exec(v)||privateText.exec(v);
+  if(!hit)return '';
+  if(hit.groups.email)return '邮箱地址';
+  if(hit.groups.phone)return '疑似手机号的 11 位数字';
+  if(hit.groups.identity)return '疑似身份证号';
+  if(hit.groups.invite)return '接入邀请或配对信息';
+  return '凭据、私密路径或保密标记';
+}
+const sensitive=(v,secrets)=>!!sensitiveReason(v,secrets);
 const privatePath=v=>/(?:^|[\\/])(?:\.env(?:\.[^\\/]*)?|\.ssh|\.gnupg|\.aws|\.cindy-ssh-files|\.npmrc|\.netrc|id_(?:ed25519|rsa)|.*\.(?:pem|p12|pfx|key)|Cindy-DS-Workbench|Cindy-Irvine-[^\\/]+)(?:$|[\\/])/i.test(v);
 function today(now=new Date()){return [now.getFullYear(),String(now.getMonth()+1).padStart(2,'0'),String(now.getDate()).padStart(2,'0')].join('-');}
-module.exports={Notice,MODELS,version,hash,root,brainOf,folderId,windowsEnv,winPS,seal,unseal,atomic,apiKey,saveKey,validKey,clip,sensitive,privatePath,today};
+module.exports={Notice,MODELS,version,hash,root,brainOf,folderId,windowsEnv,winPS,seal,unseal,atomic,apiKey,saveKey,validKey,clip,sensitive,sensitiveReason,privatePath,today};

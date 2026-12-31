@@ -13,7 +13,7 @@
   <div class="brand"><span class="mark" aria-hidden="true"><svg viewBox="0 0 36 36" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M7 10h9a8 8 0 0 1 0 16H7M7 17h9M23 7h5v5m-5 1 5-6"/></svg></span><div><h1>DS 智能协作</h1><p id="build">本机执行 · 文字顾问</p></div></div>
   <button class="quiet" data-action="refresh" id="refresh">刷新</button>
 </header>
-<nav aria-label="功能"><button data-tab="desk" aria-selected="true">工作台</button><button data-tab="ssh" aria-selected="false">新机接入</button><button data-tab="grant" aria-selected="false">项目授权</button><button data-tab="usage" aria-selected="false">本机用量</button></nav>
+<nav aria-label="功能"><button data-tab="desk" aria-selected="true">工作台</button><button data-tab="ssh" aria-selected="false">新机接入</button><button data-tab="grant" aria-selected="false">项目授权</button><button data-tab="usage" aria-selected="false">终端用量</button><button data-tab="control" aria-selected="false">主控</button></nav>
 <div class="notice" role="status" id="notice" tabindex="-1" hidden></div>
 <section id="desk">
   <article class="hero">
@@ -96,11 +96,83 @@
   <article><h2>已授权项目</h2><div id="grants"></div><p class="small">重复选择同一目录可更换顾问或调整上限。撤销只阻止后续发送，当天用量保留。说「只用 DS」可以停用本轮顾问。</p></article>
 </section>
 <section id="usage" hidden>
-  <article><div class="spread"><h2>今日实测用量</h2><span class="badge" id="day"></span></div><p>仅含本机本插件收到的回执。输入、输出、读取缓存和写入缓存各算一次。</p>
-   <div class="meters"><div><small>DS · Token</small><strong id="dsTokens">—</strong></div><div><small>Claude · Token</small><strong id="ccTokens">—</strong></div></div>
-   <div id="counts"></div><p class="warn" id="unknown" hidden></p></article>
-  <article><h2>本人 Claude 周额度</h2><p>多台电脑共用同一个订阅。0.2 只记本机实际用量。缺少服务方周窗口读数时，不估算百分比。</p><p class="small">下一版按终端汇总，再加入周窗口校准。当前项目的每日咨询上限独立计算。</p></article>
+  <article id="weekly">
+    <div class="spread"><h2>Claude 订阅周额度</h2><span id="qState" class="badge">等待读数</span></div>
+    <div class="spread"><strong id="qUsed">—</strong><small>全账户 · 官方页面手动记录</small></div>
+    <progress id="qBar" max="100" value="0" aria-label="周额度已用比例" hidden></progress>
+    <p class="small" id="qTimes"></p>
+    <p id="qSummary" role="status"></p>
+    <div id="qDevices"></div>
+    <details id="qForm"><summary>记录官方读数</summary>
+      <p>在 Claude 设置的用量页查看所有模型共用的周额度。只录入同一订阅，请勿填入五小时用量。</p>
+      <div class="qGrid">
+        <label>已用比例（%）<input id="qPercent" type="number" min="0" max="100" step="any" placeholder="0–100"></label>
+        <label>下次重置（本地时间）<input id="qReset" type="datetime-local"></label>
+        <label>采集时间（留空为现在）<input id="qAt" type="datetime-local" step="1"></label>
+      </div>
+      <label class="tick" id="qConfirm"><input id="qClean" type="checkbox">自上次读数起只有这些设备使用该订阅，无网页或其他来源</label>
+      <div class="row"><button class="primary" data-action="saveQuota">保存读数</button><button data-action="undoQuota" id="qUndo">撤销最近一次</button></div>
+    </details>
+    <details id="qEvidence"><summary>分摊依据与误差</summary>
+      <p>设备占比只看本窗口截至采集时的已知 Claude 回执。设备估值按相邻读数增量逐段分摊，排除 DS。请在记录之后更新其他电脑的快照。</p>
+      <p id="qBasis"></p><div id="qIntervals"></div>
+      <p class="small">取整误差按每个区间两次读数合计最多 1 个百分点估算。权重敏感度表示与所有 Token 等权分摊的差距。两者都不代表官方误差保证。各区间均可核对、增量至少 2 个百分点且每台权重敏感度小于 0.5 时，可信度标为中等。否则有估值时标为较低。</p>
+    </details>
+    <details id="qTune"><summary>调整估算权重</summary>
+      <p>单项权重为 0.01–100。先按四类 Token 加权求和，再乘模型权重。默认值是假设，修改后会重新计算所有区间。</p>
+      <div class="qGrid" id="qWeights"></div>
+      <div class="row"><button data-action="saveWeights">保存权重</button><button data-action="resetWeights">恢复默认</button></div>
+    </details>
+  </article>
+  <article>
+    <div class="spread"><h2>终端用量</h2><span class="badge" id="day"></span></div>
+    <div class="inputs">
+      <label>查看设备<select id="device"><option value="all">全部设备</option></select></label>
+      <label>时间范围<select id="period"><option value="day">今日</option><option value="week">本周</option></select></label>
+    </div>
+    <p id="coverage" class="small"></p>
+    <div class="meters"><div><small>DS · Token</small><strong id="dsTokens">—</strong></div><div><small>Claude · Token</small><strong id="ccTokens">—</strong></div></div>
+    <p id="unknown" class="warn" hidden></p><div id="counts"></div>
+    <p class="small">仅汇总已确认的输入、输出、缓存读写。本周从本地周一开始，与订阅重置时间可能不同。旧版顾问账目无法区分站点。</p>
+  </article>
+  <article><h2>交换本周快照</h2>
+    <p>在另一台电脑复制本机快照，再粘贴到这里。含设备编号、时间、站点代号、模型、计数和近七天 Claude 调用时间与用量。未包含官方读数。仅导入本人可信设备的数据。</p>
+    <label>本机快照<textarea id="outgoing" rows="2" readonly></textarea></label>
+    <button data-copy="outgoing">复制本机快照</button>
+    <label>其他电脑的快照<textarea id="incoming" rows="3" maxlength="60000" placeholder="粘贴本周快照，仅保存在本机"></textarea></label>
+    <button class="primary" data-action="importReport">导入并更新</button>
+    <p class="small">本周汇总按周一切换，周额度另保留最近七天的快照。数据不会自动同步，也不影响项目授权或每日上限。</p>
+  </article>
 </section>
-<footer>DS 智能协作 <span id="version">0.2.4</span>　·　Windows 本机试用</footer>
+<section id="control" hidden>
+  <article>
+    <div class="spread"><h2>终端主控</h2><button data-action="controlView">刷新终端</button></div>
+    <p id="hubStatus"></p>
+    <div class="row"><button class="primary" data-action="controlStart" id="hubStart">启用本机主控</button><button id="hubInvite" data-action="controlInvite" hidden>生成一次性邀请</button><button id="hubStop" data-action="controlStop" hidden>停止主控</button></div>
+    <div class="row"><button data-action="controlDirect" id="hubDirect" hidden>启用 Tailscale 直连</button><button data-action="controlLocal" id="hubLocal" hidden>关闭私网直连</button></div>
+    <p id="directStatus" class="small"></p>
+    <div id="hubCodeBox" hidden><label>一次性邀请 · 十分钟内有效<input readonly id="hubCode"></label><button data-copy="hubCode">复制邀请</button></div>
+    <p class="small">默认只监听 127.0.0.1:17864。直连额外监听本机 Tailscale 地址的 HTTPS 17865 端口，不修改防火墙。策略只约束已加入的 DS 插件。主控离线时新咨询停止，DS 仍可使用。</p>
+    <div id="deviceList"></div>
+    <details id="removedList" hidden><summary>已移除及换机记录</summary><div id="removedRows"></div></details>
+    <p class="small">主控先保存策略，终端下次心跳确认。普通暂停允许在途咨询完成。立即断开会尝试中止客户端等待，无法撤回已发送内容。自检调用 DS 和 Claude 并消耗一次项目预算，离线不排队。刷新可查看结果。</p>
+  </article>
+  <article><h2>这台电脑</h2><p id="managedStatus"></p>
+    <div id="manageJoin">
+      <label>主控地址（直连邀请可留空）<input id="hubUrl" placeholder="https://主控域名 或 http://127.0.0.1:17864"></label>
+      <label>终端名称<input id="managedName" maxlength="36" placeholder="例如 书房电脑"></label>
+      <label>一次性邀请<input type="password" maxlength="8192" id="manageCode" autocomplete="off"></label>
+      <p>直连时两端应在可互通的同一 Tailscale 私网。只接受本人生成的邀请。接入将允许主控限制本机所有项目的 Claude 咨询。远程自检需另行授权。</p>
+      <button data-action="controlJoin">同意并接入</button>
+    </div>
+    <div id="probeSettings" hidden>
+      <label>自检目录 · 默认 DS 账号下已授权的测试项目<select id="probeProject"></select></label>
+      <label class="tick"><input type="checkbox" id="allowProbe">允许主控发起固定算术检查，会调用 DS、Claude 和 PowerShell</label>
+      <div class="row"><button data-action="controlConsent">授权自检</button><button data-action="controlRevoke">关闭自检</button></div>
+      <p class="small" id="probeState"></p>
+    </div>
+  </article>
+</section>
+<footer>DS 智能协作 <span id="version">1.0.0</span>　·　Windows 本机试用</footer>
 </main>
 </body></html>

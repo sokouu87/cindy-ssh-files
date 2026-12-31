@@ -1,6 +1,7 @@
 'use strict';
 const fs=require('node:fs'),path=require('node:path');
 const {Notice,brainOf,hash,clip,sensitive,privatePath}=require('./common.cjs');
+const {filter}=require('./control.cjs');
 const pins=require('./irvine-0.20.5.json');
 const errors={
   NOT_READY:'请确认本机尔湾终端已配对。',OFFLINE:'尔湾暂时离线。',DENIED:'尔湾拒绝了本次请求（DENIED）。请在尔湾先检查 Claude 登录状态，再核对终端的模型权限。无需重新邀请终端。',
@@ -74,11 +75,14 @@ async function consult({db,project,account,question,evidence,secrets,signal,tran
   const auth=db.valid(project,account);
   if(!auth)throw new Notice('请先在「DS 智能协作」中授权当前项目。');
   const route=transport||(auth.site==='irvine'?installed():require('./ssh-route.cjs').createSSH(auth.site));
-  const allowed=await catalog(route);
+  const view=await db.management.current();
+  const allowed=filter(await catalog(route),view?.policy);
   const model=allowed.find(m=>m.id===auth.model);
   if(!model)throw new Notice('项目所选顾问模型已不可用，请重新选择。');
   signal.throwIfAborted();
   const entry=await db.reserve(project,account,digest);
+  const watch=db.management.monitor(view,signal);
+  signal=watch.signal;
   let started=false,answer,settled=false;
   const guard=()=>{
     if(signal.aborted||entry.rev!==auth.rev||db.valid(project,account)?.rev!==entry.rev)throw new Notice('项目授权已变更。');
@@ -87,6 +91,9 @@ async function consult({db,project,account,question,evidence,secrets,signal,tran
     guard();
     const notify=t=>{if(t&&typeof t==='object'&&Number.isInteger(t.ahead))progress('尔湾排队中，前面 '+t.ahead+' 笔');};
     notify.dispatching=()=>{started=true;};
+    const permit=async()=>{guard();await db.management.authorize(view,model.id,model.effort);guard();};
+    await permit();
+    notify.permit=permit;
     answer=await route.submit({job:entry.job,text:body,model:model.id,effort:model.effort},signal,guard,notify);
     if(!answer?.ok){
       if(auth.site!=='irvine'&&answer?.code==='LOGIN_REQUIRED'){
@@ -100,7 +107,10 @@ async function consult({db,project,account,question,evidence,secrets,signal,tran
     await db.finish(entry.job,'ok',answer);settled=true;
     guard();
     if(sensitive(answer.text,secrets))throw new Notice('顾问回复中检测到敏感信息，已暂停转交。');
-    return {text:clip(answer.text,14000),model:answer.model,effort:answer.effort,input:answer.input,output:answer.output};
-  } finally {if(!settled)await db.finish(entry.job,started?'unknown':'not-sent');}
+    return {job:entry.job,text:clip(answer.text,14000),model:answer.model,effort:answer.effort,input:answer.input,output:answer.output};
+  } catch(err){
+    if(signal.aborted&&signal.reason instanceof Notice)throw signal.reason;
+    throw err;
+  } finally {watch.close();if(!settled)await db.finish(entry.job,started?'unknown':'not-sent');}
 }
 module.exports={intent,advisorQuestion,material,installed,catalog,consult};

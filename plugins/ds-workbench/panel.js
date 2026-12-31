@@ -4,7 +4,7 @@ const bus=new BroadcastChannel('ds-workbench-v2'),pending=new Map();
 let current='desk',pairState={},preview=null,hostPin='',choice=null,checked='',timer,noticeTimer;
 const shown=(id,yes=true)=>{$(id).hidden=!yes;};
 const set=(id,v)=>{$(id).textContent=v;};
-const names={sonnet:'Sonnet',haiku:'Haiku',opus:'Opus',fable:'Fable'};
+const names={other:'其他模型',sonnet:'Sonnet',haiku:'Haiku',opus:'Opus',fable:'Fable'};
 const routeName=id=>id==='irvine'?'尔湾':'个人 SSH';
 const number=n=>String((n||0).toLocaleString('zh-CN'));
 function info(msg,error=false){
@@ -33,7 +33,8 @@ bus.onmessage=({data})=>{
 };
 function tab(name){
   current=name;
-  for(const id of ['desk','ssh','grant','usage'])shown(id,id===name);
+  if(name!=='control'){$('hubCode').value='';shown('hubCodeBox',false);$('manageCode').value='';}
+  for(const id of ['desk','ssh','grant','usage','control'])shown(id,id===name);
   document.querySelectorAll('nav [data-tab]').forEach(b=>b.setAttribute('aria-selected',String(b.dataset.tab===name)));
   window.scrollTo(0,0);info('');
 }
@@ -53,8 +54,8 @@ function row(root,title,detail,button){
   b.textContent=title;note.textContent=detail;inner.append(b,note);box.append(inner);if(button)box.append(button);root.append(box);
 }
 function usage(data){
-  const {projects,day,usage:items,unknown,last}=data;
-  badge('grantCount',projects.length+' 个项目',projects.length>0);set('day',day);
+  const {projects,last}=data;
+  badge('grantCount',projects.length+' 个项目',projects.length>0);
   const list=$('grants');list.replaceChildren();
   if(!projects.length)row(list,'还没有授权','本机 DS 照常使用。此时没有项目可以自动咨询 Claude。');
   for(const p of projects){
@@ -62,16 +63,6 @@ function usage(data){
     const count=p.limit==='unlimited'?p.used+' 次 · 每日不限次':p.used+' / '+p.limit+' 次';
     row(list,p.name,routeName(p.site)+' · '+names[p.model]+' · 今日 '+count,b);
   }
-  const total=x=>x.input+x.output+x.cacheRead+x.cacheWrite;
-  for(const id of ['ds','claude'])set(id==='ds'?'dsTokens':'ccTokens',number(items.filter(x=>x.provider===id).reduce((n,x)=>n+total(x),0)));
-  $('counts').replaceChildren();
-  if(!items.length)row($('counts'),'今天没有已确认的用量','当前设备按本地日期计数。');
-  for(const x of items){
-    row($('counts'),(x.provider==='ds'?'DS':'Claude')+' · '+(names[x.model]||x.model)+' · '+x.calls+' 次',
-      '输入 '+number(x.input)+'　输出 '+number(x.output)+'　读缓存 '+number(x.cacheRead)+'　写缓存 '+number(x.cacheWrite));
-  }
-  shown('unknown',unknown>0);
-  set('unknown',unknown+' 笔咨询在途或结果未知。保留次数记录，不把缺失用量算成零。');
   set('last',last?'上次咨询 · '+routeName(last.site)+' · '+new Date(last.ts).toLocaleString('zh-CN')+' · '+
     (last.status==='ok'?'收到回复':last.code==='LOGIN_REQUIRED'?'登录已过期，请在新机接入中重新登录本人 Claude':last.code==='DENIED'?'请求被拒绝，请检查 Claude 登录和终端的模型权限':last.status==='not-sent'?'未发送':last.status==='reserved'?'等待回执':'结果未知，未重发'):'');
 }
@@ -126,8 +117,220 @@ async function refresh(){
   if(data.ssh.ready&&(!data.irvine||!checked))$('site').value='ssh';
   renderSSH(data.ssh);usage(data.usage);resetModels();
 }
+let meter;
+function renderReport(){
+  if(!meter)return;
+  const {here,peers}=meter,week=$('period').value==='week';
+  const label=x=>(x===here?'本机 ':'快照 ')+x.device.slice(0,8);
+  const active=[here,...peers].filter(x=>$('device').value==='all'||x.device===$('device').value);
+  set('day',week?here.week.slice(5)+' 至 '+here.day.slice(5):here.day);
+  set('coverage',active.length+' 台设备 · '+(active.some(x=>x!==here)?'外部快照为手动导入，未核验来源。':'仅含本机已记录的请求。'));
+  const sums={ds:0,claude:0},confirmed=new Set(),incomplete=new Set();
+  let pendingCount=0,missing=0;
+  const list=$('counts');list.replaceChildren();
+  for(const device of active){
+    const groups=new Map();
+    for(const r of device.rows){
+      if(!week&&r.day!==here.day)continue;
+      const key=r.site+'/'+r.model;
+      const g=groups.get(key)||{site:r.site,model:r.model,input:0,output:0,cacheRead:0,cacheWrite:0,calls:0,pending:0,unknown:0};
+      for(const k of ['input','output','cacheRead','cacheWrite','calls','pending','unknown'])g[k]+=r[k];
+      groups.set(key,g);
+      pendingCount+=r.pending;missing+=r.unknown;
+      const provider=r.site==='ds'?'ds':'claude';
+      if(r.calls)confirmed.add(provider);
+      if(r.unknown||r.pending)incomplete.add(provider);
+      sums[provider]+=r.input+r.output+r.cacheRead+r.cacheWrite;
+    }
+    const h=document.createElement('h3');h.textContent=label(device);list.append(h);
+    const time=document.createElement('p');time.className='small';
+    time.textContent='采集于 '+new Date(device.ts).toLocaleString('zh-CN');list.append(time);
+    if(!groups.size)row(list,device.day<here.day?'尚无今日快照':'所选时段暂无记录','未提供的数据不参与汇总。');
+    for(const g of groups.values()){
+      const site=g.site==='ds'?'DS':g.site==='legacy'?'Claude · 旧版站点未知':g.site==='irvine'?'Claude · 尔湾':'Claude · SSH '+g.site.slice(4);
+      row(list,site+' · '+(names[g.model]||g.model)+' · '+g.calls+' 次已确认',
+        (g.calls?'输入 '+number(g.input)+'　输出 '+number(g.output)+'　读缓存 '+number(g.cacheRead)+'　写缓存 '+number(g.cacheWrite):'无已确认用量')+
+        (g.pending?'　待回执 '+g.pending:'')+(g.unknown?'　未知 '+g.unknown:''));
+    }
+  }
+  const unavailable=active.every(x=>!week&&x.day<here.day);
+  for(const id of ['ds','claude']){
+    set(id==='ds'?'dsTokens':'ccTokens',unavailable||(!confirmed.has(id)&&incomplete.has(id))?'—':number(sums[id]));
+  }
+  shown('unknown',!!(pendingCount+missing));
+  set('unknown',pendingCount+' 笔待回执，'+missing+' 笔结果或用量未知，未计入 Token。');
+}
+const weightTitles={sonnet:'Sonnet',opus:'Opus',haiku:'Haiku',fable:'Fable',input:'普通输入',output:'输出',read:'缓存读取',write:'缓存写入'};
+const stamp=t=>new Date(t).toLocaleString('zh-CN',{hour12:false});
+const decimal=n=>Number(n.toFixed(3)).toString();
+function renderQuota(q){
+  const last=q.latest;
+  const live=last&&!q.expired;
+  set('qState',!last?'等待读数':q.expired?'已重置':q.stale?'读数过期':q.reason?'暂不可估':'可信度 · '+q.confidence);
+  set('qUsed',live?decimal(last.used)+'% 已用':'—');
+  shown('qBar',!!live);$('qBar').value=live?last.used:0;
+  set('qTimes',last?(q.expired?'上次已用 '+last.used+'% · ':'')+'采集 '+stamp(last.ts)+' · 重置 '+stamp(last.reset):'从官方页面记录本周已用百分比和重置时间。');
+  set('qSummary',q.reason||('已分摊 '+decimal(q.covered)+' 个百分点，未归因 '+decimal(q.unassigned)+' 个百分点。'));
+  set('qBasis',live?'窗口起点 '+stamp(q.start)+' · '+q.samples+' 次读数 · '+q.intervals.filter(x=>!x.reason).length+' 个可核对区间 · 未归因 '+decimal(q.unassigned)+' 个百分点（含首次读数）。':'等待当前窗口的读数。');
+  $('qDevices').replaceChildren();$('qIntervals').replaceChildren();
+  for(const d of q.devices){
+    const label=(d.id===meter.here.device?'本机 ':'快照 ')+d.id.slice(0,8);
+    const estimate=d.points===null?'暂不可估':decimal(d.points)+' 个百分点';
+    const detail='已记录加权占比 '+(d.share===null?'—':decimal(d.share*100)+'%')+' · '+(!d.from?'旧快照缺明细':d.ts<last.ts?'快照待更新':'截至 '+stamp(last.ts));
+    row($('qDevices'),label+' · '+estimate,detail+(d.points===null?'':' · 取整影响约 ±'+decimal(d.rounding)+'，权重敏感度 '+decimal(d.variation)+' 个百分点'));
+  }
+  for(const x of [...q.intervals].reverse())row($('qIntervals'),stamp(x.from)+' 至 '+stamp(x.to),x.fromUsed+'% → '+x.toUsed+'% · 增加 '+decimal(x.delta)+' 个百分点 · '+(x.reason||'已按回执分摊'));
+  shown('qUndo',!!last);shown('qConfirm',!!live);
+  if(live){
+    const t=new Date(last.reset);
+    $('qReset').value=new Date(t.getTime()-t.getTimezoneOffset()*60000).toISOString().slice(0,16);
+  }else $('qReset').value='';
+  $('qClean').checked=false;
+  $('qWeights').replaceChildren();
+  for(const [k,v] of Object.entries(q.weights)){
+    const label=document.createElement('label'),field=document.createElement('input');
+    label.textContent=weightTitles[k];field.type='number';field.min='0.01';field.max='100';field.step='any';field.value=v;field.id='weight-'+k;
+    label.append(field);$('qWeights').append(label);
+  }
+}
+function updateReport(data){
+  meter=data;renderQuota(data.quota);
+  const select=$('device'),prev=select.value;
+  select.replaceChildren(option('all','全部设备'),option(data.here.device,'本机 '+data.here.device.slice(0,8)),
+    ...data.peers.map(x=>option(x.device,'快照 '+x.device.slice(0,8))));
+  if([...select.options].some(x=>x.value===prev))select.value=prev;
+  $('outgoing').value=data.tooLarge?'':JSON.stringify(data.here);
+  $('outgoing').placeholder=data.tooLarge?'快照超过交换上限，本机统计仍可查看。':'';
+  document.querySelector('[data-copy="outgoing"]').disabled=data.tooLarge;
+  renderReport();
+}
+$('device').onchange=$('period').onchange=renderReport;
+function showControl(v){
+  set('hubStatus',v.warning||(v.running?'运行中 · 回环端口 17864 · '+v.devices.length+' 台已登记':'主控未运行'));
+  shown('hubStart',!v.running);shown('hubStop',v.running);shown('hubInvite',v.running);
+  shown('hubDirect',v.running&&!v.direct);shown('hubLocal',!!v.direct||v.retryDirect);
+  set('directStatus',v.direct?'私网直连已开启 · '+v.direct+' · 生成的邀请已包含地址与证书。':v.retryDirect?'私网直连尚未恢复。请确认 Tailscale 在线后重试，或关闭直连以取消下次启动时重试。':'私网直连关闭。可使用原有隧道或 HTTPS 反向代理。');
+  shown('removedList',!!v.history.length);$('removedRows').replaceChildren();
+  for(const h of [...v.history].reverse()){
+    row($('removedRows'),h.name+' · '+h.id.slice(0,8),stamp(h.at)+' · '+(h.replacement?'已换至 '+h.replacement.slice(0,8):'已撤权')+
+      ' · 原指纹 '+h.fingerprint+(h.success?' · 上次成功 '+stamp(h.success):''));
+  }
+  $('hubCode').value=v.code||'';shown('hubCodeBox',!!v.code);
+  if(v.code)setTimeout(()=>{if($('hubCode').value===v.code){$('hubCode').value='';shown('hubCodeBox',false);}},600000);
+  set('managedStatus',v.missing?'管理凭据缺失，咨询已暂停。请恢复原凭据或重新接入主控。':v.revoked?'授权已失效。请用新邀请接入，并重新授权项目。':!v.bound?'未接入 · 保持原有咨询方式':!v.last?'已绑定，待主控确认':
+    '已接入 · 指纹 '+v.last.fingerprint+' · '+(v.last.policy.paused?'已暂停':v.last.policy.models.map(k=>names[k]).join(' / ')+' · 最高 '+v.last.policy.max)+' · '+stamp(v.last.at));
+  shown('manageJoin',!v.bound||v.revoked);shown('probeSettings',v.bound&&!v.revoked);
+  $('probeProject').replaceChildren(option('','请选择独立测试项目'),...v.projects.map(x=>option(x.key,x.name)));
+  $('probeProject').value=v.selected||'';$('allowProbe').checked=false;
+  set('probeState',v.testing?'检查中':v.selected?'已授权。变更项目授权后需重新确认。':'未授权，主控不能发起自检。');
+  const list=$('deviceList');list.replaceChildren();
+  for(const d of v.devices){
+    const card=document.createElement('section'),title=document.createElement('h3');
+    card.dataset.id=d.id;card.dataset.rev=d.rev;
+    title.textContent=d.name+' · '+d.id.slice(0,8);card.append(title);
+    const note=text=>{const el=document.createElement('p');el.textContent=text;card.append(el);};
+    note((d.online?'在线':'离线')+' · '+(d.policy.paused?'暂停':'可咨询')+' · '+(d.confirmed?'终端已确认':'待终端确认')+(d.version?' · v'+d.version:''));
+    const sites=d.sites?.map(routeName).join('、')||(d.sites?'无已授权站点':'站点未知');
+    const active=d.online&&d.active!=null?d.active+' 笔咨询待回执':'在途咨询未知';
+    note('指纹 '+d.fingerprint+' · '+sites+' · '+active);
+    const group=document.createElement('div');group.className='policyModels';card.append(group);
+    for(const id of ['sonnet','opus','haiku','fable']){
+      const l=document.createElement('label'),c=document.createElement('input');l.className='tick';
+      c.type='checkbox';c.value=id;c.checked=d.policy.models.includes(id);l.append(c,names[id]);group.append(l);
+    }
+    const cap=document.createElement('select');cap.setAttribute('aria-label','最高思考强度');
+    for(const level of ['low','medium','high','xhigh','max'])cap.append(option(level,'最高 '+level));
+    cap.value=d.policy.max;card.append(cap);
+    const buttons=document.createElement('div');buttons.className='row';card.append(buttons);
+    function add(text,act,disabled){
+      const b=document.createElement('button');b.textContent=text;b.dataset.action=act;b.disabled=disabled||!v.running;buttons.append(b);
+    }
+    add('保存范围','controlPolicy',false);add(d.policy.paused?'恢复咨询':'暂停咨询','controlPause',false);
+    add('立即断开','controlCut',false);
+    add('发起自检','controlTest',!d.ready||!d.confirmed||d.policy.paused||['执行中','等待领取'].includes(d.job));
+    add('换机邀请','controlReplace',false);add('移除终端','controlRemove',false);
+    card.saved=d.policy;card.dataset.fingerprint=d.fingerprint;
+    const warning=document.createElement('p');warning.className='warn';warning.hidden=true;warning.setAttribute('role','alert');
+    card.append(warning);
+    if(d.job)note('自检 · '+d.job);
+    if(!d.online)note('当前离线，未测试。');
+    else if(!d.ready&&!d.job)note('等待目标电脑授权自检。');
+    if(d.result){
+      const failed=d.result.steps.find(x=>!x.ok);
+      const hints={'授权':'核对默认 DS 账号和测试目录授权','隔离':'检查未授权目录是否被拦截','配对':'核对主控范围、站点和登录状态','DS':'检查 DS 连接、余额及回执','Claude':'检查订阅、限额及顾问回执','PowerShell':'检查目录和本机命令执行权限','用量':'核对本次咨询的项目和用量回执'};
+      if(failed)note('检查建议 · '+hints[failed.stage]);
+      note('最近结果 · '+stamp(d.result.at)+' · '+(d.result.ok?'通过':'未通过'));
+      note(d.result.steps.map(x=>x.stage+' '+(x.ok?'通过':'失败')+' '+x.ms+'ms').join(' · '));
+    }
+    if(d.success)note('上次成功 · '+stamp(d.success));
+    list.append(card);
+  }
+}
+async function controlAction(act,button){
+  const p={action:act.slice(7).toLowerCase()};
+  const card=button.closest('[data-rev]');
+  if(card){
+    if(['replace','remove'].includes(p.action)){
+      const warning=card.querySelector('.warn');
+      if(button.dataset.armed!=='yes'){
+        const old=button.textContent;
+        for(const b of card.querySelectorAll('button[data-armed]')){b.dataset.armed='';b.textContent=b.dataset.action==='controlReplace'?'换机邀请':b.dataset.action==='controlRemove'?'移除终端':'立即断开';}
+        button.dataset.armed='yes';button.textContent=p.action==='remove'?'确认移除':'确认生成换机邀请';
+        warning.hidden=false;
+        warning.textContent=(p.action==='remove'?'确认后立即撤销主控身份。':'新电脑确认后撤销原身份，仅继承模型与暂停策略。')+
+          '请核对上方指纹和站点。自检将取消，已发送的咨询仍可能计费。保留历史、项目文件和独立 SSH 账号。';
+        setTimeout(()=>{if(button.dataset.armed==='yes'){button.dataset.armed='';button.textContent=old;warning.hidden=true;}},12000);
+        return;
+      }
+      p.confirm=card.dataset.fingerprint;
+    }
+    if(p.action==='cut'&&button.dataset.armed!=='yes'){
+      button.dataset.armed='yes';button.textContent='确认断开并暂停';
+      setTimeout(()=>{button.dataset.armed='';button.textContent='立即断开';},6000);
+      return;
+    }
+    p.id=card.dataset.id;p.rev=Number(card.dataset.rev);
+    if(p.action==='pause'){p.action='policy';p.policy={...card.saved,paused:!card.saved.paused};}
+    else if(p.action==='policy')p.policy={paused:card.saved.paused,max:card.querySelector('select').value,
+      models:[...card.querySelectorAll('input:checked')].map(x=>x.value)};
+  }
+  if(p.action==='join'){
+    p.url=$('hubUrl').value.trim();p.name=$('managedName').value.trim();p.code=$('manageCode').value.trim();
+    $('manageCode').value='';
+  }
+  if(p.action==='consent'){
+    if(!$('allowProbe').checked||!$('probeProject').value)throw Error('请选择测试项目并勾选自检授权。');
+    p.key=$('probeProject').value;p.confirm=true;
+  }
+  if(p.action==='revoke'){p.action='consent';p.key=null;}
+  showControl(await rpc('control',p));
+  if(p.action==='remove')info('主控已撤权，原设备须重新接入。');
+  if(p.action==='replace'){info('换机邀请已生成。新机确认前，旧机继续可用。');$('hubCodeBox').scrollIntoView({block:'center'});}
+  if(p.action==='cut')info('已暂停并请求断开。已到达模型的请求仍可能产生用量。');
+  if(p.action==='policy')info('主控已保存，刷新可核对终端确认状态。');
+  if(p.action==='test')info('已请求自检。请稍后刷新查看步骤结果。');
+}
 async function action(act,button){
-  if(act==='refresh'){await refresh();info('已刷新本机状态。');return;}
+  if(act?.startsWith('control'))return controlAction(act,button);
+  if(['saveQuota','undoQuota','saveWeights','resetWeights'].includes(act)){
+    const q=meter.quota;
+    let params;
+    if(act==='saveQuota'){
+      if(!$('qPercent').value||!$('qReset').value)throw Error('请填写已用比例和重置时间。');
+      params={action:'record',used:$('qPercent').valueAsNumber,reset:Date.parse($('qReset').value),
+        ts:$('qAt').value?Date.parse($('qAt').value):Date.now(),clean:$('qClean').checked};
+    }else if(act==='undoQuota')params={action:'undo',ts:q.latest.ts};
+    else params={action:'weights',weights:act==='resetWeights'?q.defaults:
+      Object.fromEntries(Object.keys(q.weights).map(k=>[k,$('weight-'+k).valueAsNumber]))};
+    updateReport(await rpc('quota',params));
+    $('qPercent').value='';$('qAt').value='';
+    info(act==='undoQuota'?'已撤销最近一次读数。':params.action==='weights'?'已更新估算权重。':'已保存账户读数。');return;
+  }
+  if(act==='importReport'){
+    updateReport(await rpc('importReport',{snapshot:$('incoming').value.trim()}));
+    $('incoming').value='';$('device').value='all';renderReport();info('已更新该设备的本周快照。');return;
+  }
+  if(act==='refresh'){if(current==='control')return controlAction('controlView',button);await refresh();if(current==='usage')updateReport(await rpc('report'));info('已刷新本机状态。');return;}
   if(act==='settings'){
     const r=await fetch('/harnesses/open-settings',{method:'POST',body:JSON.stringify({id:'ds-router'})});
     if(!r.ok)throw Error('请打开 Cindy 设置 → 模型供应商 → DS 智能协作。');
@@ -200,7 +403,7 @@ async function action(act,button){
 }
 document.addEventListener('click',async e=>{
   const b=e.target.closest('button');if(!b||b.disabled||b.getAttribute('aria-busy')==='true')return;
-  if(b.dataset.tab){tab(b.dataset.tab);if(b.id==='toGrant'){$('site').value='ssh';resetModels();}if(current==='usage')try{const v=await rpc('view');usage(v.usage);}catch(err){info(err.message,true);}return;}
+  if(b.dataset.tab){tab(b.dataset.tab);if(b.id==='toGrant'){$('site').value='ssh';resetModels();}if(current==='control')try{showControl(await rpc('control',{action:'view'}));}catch(err){info(err.message,true);}if(current==='usage')try{updateReport(await rpc('report'));}catch(err){info(err.message,true);}return;}
   if(b.dataset.view){side(b.dataset.view);return;}
   if(b.dataset.copy){await copy(b.dataset.copy);return;}
   info('');const old=b.textContent;b.setAttribute('aria-busy','true');

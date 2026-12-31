@@ -1,6 +1,6 @@
 'use strict';
 const {randomUUID}=require('node:crypto');
-const {Notice,clip,sensitive,privatePath,hash}=require('./common.cjs');
+const {Notice,clip,sensitive,sensitiveReason,privatePath,hash}=require('./common.cjs');
 const {intent,advisorQuestion,consult}=require('./advisor.cjs');
 const {definitions,describe,local,writeStamp}=require('./local.cjs');
 const {chat}=require('./deepseek.cjs');
@@ -75,7 +75,7 @@ async function turn(session,params,io,deps={}){
   const totals={inputTokens:0,outputTokens:0,totalTokens:0};
   const tools=definitions({plan,mcp:bridge.available,advice:!!approved});
   const allowed=new Set(tools.map(x=>x.function.name));
-  let asked=false,advice=null,answerText='',sends=0,blocked=false;
+  let asked=false,advice=null,answerText='',sends=0,blocked=false,wroteFile=false;
   const ask=async(args,why)=>{
     if(asked||!approved)throw new Notice('本轮无剩余顾问次数。');
     asked=true;
@@ -114,9 +114,16 @@ async function turn(session,params,io,deps={}){
     messages[0].content=system(plan,!!approved,advice);
     const pool=tools.filter(x=>!asked||x.function.name!=='ask_adviser');
     if(Buffer.byteLength(JSON.stringify(messages))>390000)throw new Notice('本轮上下文已接近上限。请分成更小的任务。');
-    const response=await (deps.chat||chat)({key,model:session.model,messages,tools:pool,signal,onText:chunk=>{if(!signal.aborted&&(!requested||asked)){speak(chunk);answerText+=chunk;}}});
+    let response,receipt;
+    try{
+      response=await (deps.chat||chat)({key,model:session.model,messages,tools:pool,signal,onReceipt:(usage,id)=>{receipt={usage,id};},onText:chunk=>{if(!signal.aborted&&(!requested||asked)){speak(chunk);answerText+=chunk;}}});
+    }catch(err){
+      if(!err.rejected)await db.recordDS(session.model,receipt?.usage,receipt?.id||undefined);
+      throw err;
+    }
+    await db.recordDS(session.model,response.usage,response.receiptId||undefined);
     signal.throwIfAborted();
-    if(response.usage){resultUsage(totals,response.usage);await db.recordDS(session.model,response.usage);}
+    if(response.usage)resultUsage(totals,response.usage);
     if(!response.calls.length){
       if(requested&&!asked&&sends===0){
         await requestedReply('按你指定',[...evidence.keys()].slice(-2));continue;
@@ -134,7 +141,13 @@ async function turn(session,params,io,deps={}){
         if(!allowed.has(name)||blocked)throw new Notice('该工具当前不可用。');
         try{args=JSON.parse(call.function.arguments);}catch{throw new Notice('工具参数格式无效。');}
         if(!args||typeof args!=='object'||Array.isArray(args))throw new Notice('工具参数错误。');
-        if(sensitive(JSON.stringify(args),secrets))throw new Notice('工具参数包含敏感内容，本轮已暂停。');
+        const reason=sensitiveReason(JSON.stringify(args),secrets);
+        if(reason){
+          const tool={write_file:'写入文件',edit_file:'编辑文件',terminal:'执行命令',read_file:'读取文件',
+            search_text:'搜索文本',list_files:'列目录',call_tool:'调用 Cindy 工具',lookup_tools:'查找工具',ask_adviser:'咨询顾问'}[name];
+          const prior=wroteFile?'本轮先前写入的文件改动已保留，请先核对现有内容。':'';
+          throw new Notice('工具参数包含敏感内容（'+reason+'）。本次'+(tool||'操作')+'未执行。'+prior+'请去除私密信息后再继续。');
+        }
         if(name==='ask_adviser'){
           if(asked||!['stuck','requested','difficult'].includes(args.reason)||(args.reason==='requested'&&!requested))throw new Notice('本轮不满足该顾问请求条件。');
           if(args.reason==='stuck'&&evidence.size<2)throw new Notice('请先做本机检查，再考虑咨询。');
@@ -159,6 +172,7 @@ async function turn(session,params,io,deps={}){
           notify(tc.toolCallId,'in_progress','正在本机执行。');
           result=await (deps.local||local)(name,args,{project,signal,bridge,secrets});
           signal.throwIfAborted();
+          if(result.ok&&['edit_file','write_file'].includes(name))wroteFile=true;
           if(sensitive(result.text,secrets))throw new Notice('工具结果含敏感内容，已暂停，未转交模型。');
           result.text=clip(result.text,18000);
           notify(tc.toolCallId,result.ok?'completed':'failed',result.text);

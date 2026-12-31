@@ -4,10 +4,14 @@
 
 | 插件 | 适合的使用方式 |
 |---|---|
-| [DS 智能协作](plugins/ds-workbench/README.md) · 0.2.4 试用 | 在电脑或本人手机上使用 DeepSeek API 编程。可以先请 Claude 给出文字建议，再由 DS 在 Windows 上读写项目、运行 PowerShell 和调用本轮工具。支持复用既有个人 SSH 配对及重新登录，每个项目可设置每日上限或不限次。 |
+| [DS 智能协作](plugins/ds-workbench/README.md) · 1.0.0 试用 | 在电脑或本人手机上使用 DeepSeek API 编程。可以先请 Claude 给出文字建议，再由 DS 在 Windows 上读写项目、运行 PowerShell 和调用本轮工具。支持复用既有个人 SSH 配对及重新登录，每个项目可设置每日上限或不限次。 |
 | [个人 SSH · 本机文件](plugins/personal-ssh-files/README.md) · 1.3.0 | 通过 SSH 使用本人登录的 Claude Code，在每次确认后编辑本机文件。终端关闭。 |
 
 ## DS 智能协作
+
+已有用户在原市场刷新并更新到 **1.0.0**。如果正在运行任务或打开插件设置，等任务结束并离开设置页后再检查版本。无需重新邀请本机。
+
+本版新增设备用量、订阅周额度估算、可选主控、远程自检和换机。私网直连默认关闭。工具参数被拦截时会提示操作和疑似类别，已完成的文件改动仍会保留。跨机使用前请按[主控接入说明](plugins/ds-workbench/README.md)核对两端指纹和授权。
 
 1. 从本市场安装「DS 智能协作」。点「使用 → 工作台 → 管理 API 账号」，在 Cindy 原生窗口添加个人 DeepSeek API Key。也支持本机用户环境变量 `DEEPSEEK_API_KEY`。
 2. 选择项目和「DS 智能协作 · Flash」或 Pro。本人可在手机上选择这台 Windows 电脑，新建任务或继续原对话。手机续聊无需邀请终端或开启引擎共享。DS 推理经过 DeepSeek 云端，命令使用本机用户权限。仅在可信项目中使用「完全访问」。

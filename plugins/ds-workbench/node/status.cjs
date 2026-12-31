@@ -10,6 +10,14 @@ const {createSSH,routeFrom}=require('./ssh-route.cjs');
 const pairing=require('./pairing.cjs');
 const guide=require('./guide.cjs').createGuide();
 const db=state();
+const {filter}=require('./control.cjs');
+const control=require('./managed.cjs').manager(db);
+const permitted=async route=>filter(await catalog(route),(await db.management.current())?.policy);
+if(control.host.configured())control.host.start().then(()=>control.host.restore()&&control.host.network(true)).catch(()=>{});
+const pulse=setInterval(()=>control.tick().catch(()=>{}),10000);
+pulse.unref();
+control.tick().catch(()=>{});
+process.stdin.once('end',()=>{clearInterval(pulse);control.host.stop();});
 const accounts=new Map(),selections=new Map();
 const supported=process.platform==='win32'&&process.arch==='x64';
 let busyLogin=false;
@@ -62,6 +70,10 @@ async function handle(method,p){
   }
   if(method==='accountLoginCancel')return {ok:true};
   if(method==='view')return snapshot();
+  if(method==='control')return control.handle(p);
+  if(method==='report')return db.report();
+  if(method==='quota')return db.quota(p);
+  if(method==='importReport')return db.report(p.snapshot??'');
   if(method==='dsCheck'){
     const found=await models(await account(p.account));
     return {models:found.map(m=>m.name)};
@@ -69,10 +81,10 @@ async function handle(method,p){
   if(method==='check'){
     if(p.site==='ssh'){
       const route=createSSH(routeFrom());await route.check(AbortSignal.timeout(65000));
-      return {models:await catalog(route),note:'SSH、本人订阅登录与文字模式检查通过。模型为候选，仍需实际咨询确认。'};
+      return {models:await permitted(route),note:'SSH、本人订阅登录与文字模式检查通过。模型为候选，仍需实际咨询确认。'};
     }
     if(p.site!=='irvine')throw new Notice('请选择已配对的顾问连接。');
-    return {models:await catalog(),note:'已读到尔湾模型目录。首次实际咨询会再检查终端授权。'};
+    return {models:await permitted(),note:'已读到尔湾模型目录。首次实际咨询会再检查终端授权。'};
   }
   if(method==='picked'){
     const project=folderId(p.path);
@@ -88,7 +100,7 @@ async function handle(method,p){
     const key=await account(p.account);
     if(!['irvine','ssh'].includes(p.site))throw new Notice('请选择顾问连接。');
     const site=p.site==='irvine'?'irvine':routeFrom();
-    const available=await catalog(site==='irvine'?installed():createSSH(site));
+    const available=await permitted(site==='irvine'?installed():createSSH(site));
     if(!available.some(m=>m.id===p.model))throw new Notice('所选模型不可用，请先检测。');
     await db.grant(choice.project,hash(key),p.model,p.limit,site);
     return {usage:db.summary()};
@@ -110,7 +122,7 @@ readline.createInterface({input:process.stdin,crlfDelay:Infinity}).on('line',asy
   if(x?.id==null)return;
   let result;
   try{
-    if(line.length>16384)throw new Notice('输入过长，请只粘贴指定一行。');
+    if(line.length>(x.method==='importReport'?131072:16384))throw new Notice('输入过长，请只粘贴指定一行。');
     result=await handle(x.method,x.params||{});
   }catch(e){
     const notice=e instanceof Notice||e instanceof pairing.Notice?e.message:'操作未完成，请核对账号、指纹、目录或网络连接。';

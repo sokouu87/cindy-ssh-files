@@ -20,6 +20,11 @@ node/irvine-0.20.5.json
 node/local.cjs
 node/mcp.cjs
 node/state.cjs
+node/usage.cjs
+node/quota.cjs
+node/control.cjs
+node/direct.cjs
+node/managed.cjs
 node/status.cjs
 node/turn.cjs
 node/ssh-route.cjs

@@ -20,7 +20,7 @@ cindy.onHostMessage(msg=>{if(msg.type==='harnesses-refresh-requested')requestRef
 requestRefresh();
 if(typeof BroadcastChannel==='function'){
   const channel=new BroadcastChannel('ds-workbench-v2');
-  const allowed=new Set(['view','dsCheck','check','pick','grant','revoke','makeInvite','sshView','inspectInvite','inspectReply','provision','pair','finish','node-install']);
+  const allowed=new Set(['view','control','report','quota','importReport','dsCheck','check','pick','grant','revoke','makeInvite','sshView','inspectInvite','inspectReply','provision','pair','finish','node-install']);
   const seen=new Map();
   async function run(method,params){
     if(method==='pick'){
