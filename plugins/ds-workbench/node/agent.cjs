@@ -98,7 +98,7 @@ async function handle(x){
     const signal=controller.signal;
     const send=data=>{if(!signal.aborted&&session===s)update(s.id,data);};
     try{
-      const result=await turn(s,p,{send,signal,permission:tool=>permission(s,signal,tool)});
+      const result=await turn(s,p,{send,signal,permission:(tool,active=signal)=>permission(s,active,tool)});
       return reply(signal.aborted?{stopReason:'cancelled'}:result);
     }catch(e){
       const usage=e.usage?{usage:e.usage}:{};

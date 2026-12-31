@@ -26,9 +26,24 @@ export function runSshOneShot(config,command,options={}){
   signal?.throwIfAborted();
   return new Promise((resolve,reject)=>{
     const child=spawnImpl(config.sshPath,args,{cwd:path.dirname(config.sshPath),env:desktop.baseEnv(),windowsHide:true,stdio:['pipe','pipe','pipe'],shell:false});
-    let stdout='',stderr='',failed=null,bodySent=false;
+    let stdout='',stderr='',failed=null,bodySent=false,bytes=0,finished=false;
+    let pending=Promise.resolve();
+    const disconnected=new AbortController();
+    const active=signal?AbortSignal.any([signal,disconnected.signal]):disconnected.signal;
+    const fail=err=>{failed??=err;disconnected.abort();child.kill();};
+    function dispatch(line){
+      pending=pending.then(async()=>{
+        if(failed)return;
+        active.throwIfAborted();guard?.();
+        if(finished)throw Error('结果后出现额外消息。');
+        const reply=await options.exchange(JSON.parse(line),active);
+        active.throwIfAborted();guard?.();
+        if(reply?.end){finished=true;child.stdin.end();}
+        else if(reply)child.stdin.write(JSON.stringify(reply)+'\n');
+      }).catch(fail);
+    }
     const decoder=new StringDecoder('utf8');
-    const stop=()=>{failed=Object.assign(Error('SSH 已取消或超时。'),{name:'AbortError'});child.kill();};
+    const stop=()=>{fail(Object.assign(Error('SSH 已取消或超时。'),{name:'AbortError'}));};
     const timer=setTimeout(stop,timeout);
     signal?.addEventListener('abort',stop,{once:true});
     child.stderr.on('data',b=>{if(stderr.length<32768)stderr+=b.toString('utf8').slice(0,32768-stderr.length);});
@@ -37,7 +52,7 @@ export function runSshOneShot(config,command,options={}){
     child.stdout.on('data',b=>{
       if(failed)return;
       stdout+=decoder.write(b);
-      if(Buffer.byteLength(stdout)>maxOutputBytes){failed=Error('SSH 响应过大。');child.kill();return;}
+      if((bytes+=b.length)>maxOutputBytes)return fail(Error('SSH 响应过大。'));
       if(marker&&!bodySent&&stdout.includes('\n')){
         const eol=stdout.indexOf('\n');
         if(stdout.slice(0,eol)!==marker){failed=Error('SSH 握手未通过。');child.kill();return;}
@@ -45,12 +60,24 @@ export function runSshOneShot(config,command,options={}){
         try{
           signal?.throwIfAborted();guard?.();
           bodySent=true;dispatching?.();
-          child.stdin.end(body,'utf8');
-        }catch(err){failed=err;child.kill();}
+          if(options.exchange)child.stdin.write(body,'utf8');else child.stdin.end(body,'utf8');
+        }catch(err){return fail(err);}
+      }
+      if(options.exchange&&bodySent){
+        let end;
+        while((end=stdout.indexOf('\n'))!==-1){
+          const line=stdout.slice(0,end).trim();stdout=stdout.slice(end+1);
+          if(line)dispatch(line);
+        }
       }
     });
     child.once('error',err=>{failed=err;});
-    child.once('close',(code,sig)=>{
+    child.once('close',async(code,sig)=>{
+      if(options.exchange){
+        disconnected.abort();
+        await pending;
+        if(bodySent&&(!finished||stdout.trim()))failed??=Error('SSH 回执不完整。');
+      }
       clearTimeout(timer);signal?.removeEventListener('abort',stop);
       if(failed){reject(failed);return;}
       resolve({code,signal:sig,stdout:stdout+decoder.end(),stderr,bodySent,category:category(code,stderr)});

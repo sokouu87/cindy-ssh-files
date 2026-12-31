@@ -81,7 +81,7 @@ async function handle(method,p){
   if(method==='check'){
     if(p.site==='ssh'){
       const route=createSSH(routeFrom());await route.check(AbortSignal.timeout(65000));
-      return {models:await permitted(route),note:'SSH、本人订阅登录与文字模式检查通过。模型为候选，仍需实际咨询确认。'};
+      return {models:await permitted(route),note:'SSH 和订阅登录检查通过。模型、联网及工具支持以任务中的实际回执为准。'};
     }
     if(p.site!=='irvine')throw new Notice('请选择已配对的顾问连接。');
     return {models:await permitted(),note:'已读到尔湾模型目录。首次实际咨询会再检查终端授权。'};
@@ -93,7 +93,7 @@ async function handle(method,p){
     selections.clear();const ticket=randomUUID();
     const parent=p.account?db.parentChoice(project,hash(await account(p.account))):null;
     selections.set(ticket,{project,parent,until:Date.now()+180000});
-    return {ticket,path:real,...(parent?{parent:{name:parent.name,site:parent.site,model:parent.model,limit:parent.limit,literature:parent.literature}}:{})};
+    return {ticket,path:real,...(parent?{parent:{name:parent.name,site:parent.site,model:parent.model,limit:parent.limit,literature:parent.literature,ccRole:parent.ccRole}}:{})};
   }
   if(method==='grant'){
     const choice=selections.get(p.ticket);selections.delete(p.ticket);
@@ -107,7 +107,7 @@ async function handle(method,p){
     const site=p.site==='irvine'?'irvine':routeFrom();
     const available=await permitted(site==='irvine'?installed():createSSH(site));
     if(!available.some(m=>m.id===p.model))throw new Notice('所选模型不可用，请先检测。');
-    await db.grant(choice.project,hash(key),p.model,p.limit,site,p.includeSubdirs,p.literature);
+    await db.grant(choice.project,hash(key),p.model,p.limit,site,p.includeSubdirs,p.literature,p.ccRole);
     return {usage:db.summary()};
   }
   if(method==='revoke'){

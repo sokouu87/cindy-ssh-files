@@ -10,7 +10,7 @@
 <body>
 <main>
 <header>
-  <div class="brand"><span class="mark" aria-hidden="true"><svg viewBox="0 0 36 36" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M7 10h9a8 8 0 0 1 0 16H7M7 17h9M23 7h5v5m-5 1 5-6"/></svg></span><div><h1>DS 智能协作</h1><p id="build">本机执行 · 文字顾问</p></div></div>
+  <div class="brand"><span class="mark" aria-hidden="true"><svg viewBox="0 0 36 36" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M7 10h9a8 8 0 0 1 0 16H7M7 17h9M23 7h5v5m-5 1 5-6"/></svg></span><div><h1>DS 智能协作</h1><p id="build">按项目选择 CC 或 DS 主导</p></div></div>
   <button class="quiet" data-action="refresh" id="refresh">刷新</button>
 </header>
 <nav aria-label="功能"><button data-tab="desk" aria-selected="true">工作台</button><button data-tab="ssh" aria-selected="false">新机接入</button><button data-tab="grant" aria-selected="false">项目授权</button><button data-tab="usage" aria-selected="false">终端用量</button><button data-tab="control" aria-selected="false">主控</button></nav>
@@ -23,8 +23,8 @@
     <div class="row"><button class="primary" data-action="dsCheck">检查 DS 连接</button><button data-action="settings">管理 API 账号</button></div>
     <p class="small" id="dsText">推理经过 DeepSeek API。文件操作、PowerShell 和本轮授权的工具在本机运行。</p>
   </article>
-  <article><div class="spread"><h2>Claude 顾问</h2><span class="badge" id="grantCount">按项目授权</span></div>
-    <p>只收必要问题和证据，返回文字建议。由 DS 在本机核实和操作。</p>
+  <article><div class="spread"><h2>Claude Code 协作</h2><span class="badge" id="grantCount">按项目授权</span></div>
+    <p>个人 SSH 支持 CC 主导本机任务，遇阻向 DS 求助。文献由 CC 检索，DS 核对。</p>
     <div class="item"><div><b>个人 SSH</b><p id="sshState">检查配对中…</p></div><button data-tab="ssh">接入或复查</button></div>
     <div class="item"><div><b>尔湾 · 已有终端</b><p id="oldState">检查安装中…</p></div><button data-action="old">检测目录</button></div>
     <p class="small" id="last"></p>
@@ -32,7 +32,7 @@
   </article>
   <details><summary>怎么试第一轮</summary>
    <ol><li>先建一个空白项目，试试「只用 DS，新建 hello.py 并运行，告诉我真实输出」。</li>
-   <li>把这个项目授权给一个顾问，输入「先问 Claude，如何验证排序是稳定的？再由你写例子并运行」。</li>
+   <li>选个人 SSH 和「CC 主导」，确认项目授权后发送「顾问状态」，再提出任务。</li>
    <li>输入「不要问 Claude，只检查这个文件」。在本机用量核对没有新增咨询。</li></ol>
    <p>「全部允许」会让命令获得当前 Windows 用户可用的权限。PowerShell 能访问项目外部。仅对可信项目开启。初版支持文字输入。</p>
   </details>
@@ -81,7 +81,7 @@
   </div>
 </section>
 <section id="grant" hidden>
-  <article><h2>允许项目咨询 Claude</h2><p>选择精确的项目根目录。仅在你点名、遇到难题或修复卡住时，允许 DS 发送必要的文字片段。</p>
+  <article><h2>项目分工与授权</h2><p>选择项目根目录和 Claude 的角色。原授权保持不变，重新确认后生效。</p>
     <label for="account">DeepSeek 账号</label><select id="account"></select>
     <label for="site">顾问连接</label><select id="site"><option value="irvine">尔湾 · 旧终端</option><option value="ssh">个人 SSH · 本机配对</option></select>
     <div class="row"><button data-action="check" id="loadModels">检查顾问连接</button></div>
@@ -90,9 +90,14 @@
     <label class="tick"><input type="checkbox" id="unlimited">每日不限次，仍计入 Claude 订阅用量</label>
     <label class="tick"><input type="checkbox" id="includeSubdirs">包含子目录，与本项目共用每日额度</label>
     <p class="small">勾选后，当前和今后新增的子项目可向同一顾问发送必要片段。单独授权的子项目沿用自己的设置，已撤销的项目不会自动继承。</p>
+    <div id="ccOptions" hidden>
+      <label for="ccRole">Claude 角色</label>
+      <select id="ccRole"><option value="text">文字顾问 · DS 主导</option><option value="research">CC 联网调研 · 日常用 DS</option><option value="lead">CC 主导 · 遇阻请 DS 协助</option></select>
+      <p class="small" id="ccScope"></p>
+    </div>
     <label class="tick"><input type="checkbox" id="literature">文献调研自动路由</label>
-    <p class="small">明确调研时，先咨询一次 Claude 获取检索式和候选文献，DS 用 Crossref 核对题名、年份和 DOI。仅向 Crossref 提交公开检索词或 DOI。说「只用 DS」可跳过顾问。</p>
-    <p class="small">每轮至多一次，问题和证据合计不超过 8 KiB。联系方式自动脱敏，高风险内容暂停。检测不会覆盖所有机密，敏感项目请保留未授权状态。</p>
+    <p class="small">文字顾问给候选。选 CC 联网或主导后自动启用，CC 自行搜索并读取网页，DS 用 Crossref 复核。仅向 Crossref 提交公开检索词或 DOI。说「只用 DS」可跳过顾问。</p>
+    <p class="small">每轮至多启动一次 Claude 会话。文字顾问的问题和证据合计不超过 8 KiB。联系方式自动脱敏，高风险内容暂停。检测不会覆盖所有机密，敏感项目请保留未授权状态。</p>
     <button data-action="pick" id="pick" disabled>选择项目文件夹</button>
     <div id="consent" hidden><p id="choice" class="mono"></p><p id="policy"></p>
     <div class="row"><button class="primary" data-action="grant">确认授权此项目</button><button data-action="cancelGrant">取消</button></div>

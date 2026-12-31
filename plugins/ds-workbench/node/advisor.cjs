@@ -35,15 +35,16 @@ function intent(s){
     .replace(/[「“\x60]\s*((?:只|仅)(?:使)?用\s*(?:DS|DeepSeek))\s*[」”\x60]/gi,'$1')
     .replace(/(?:只|仅)使用\s*(DS|DeepSeek)/gi,'只用 $1').replace(/「[^」]*」|“[^”]*”|\x60[^\x60]*\x60/g,'');
   const noCloud=/(?:数据|信息|内容|文件|代码)?(?:不出本机|不出电脑|不许外传|不发往任何云端)|(?:禁止|不得|不要|不可|不许|不能|不准).{0,5}(?:联网|离开(?:本机|电脑)|上云|发往云端|发到云端)|仅限离线|完全离线|只在本机离线|no cloud/i.test(text);
-  const off=noCloud||/(?:只用|仅用|仅限|只让|只要)\s*(?:ds|deepseek|本机)|(?:不要|不用|禁止|不准|别|不得|无需|不必|不让|勿|不问|不咨询|不发|不调|不想|不希望|不能|拒绝).{0,10}(?:claude|顾问|尔湾|远端|外发)|不外发|不出本机|本机完成|(?:without|no)\s+claude/i.test(text);
-  const explicitly=!off&&/(?:^\/claude\b|^(?:请)?(?:先)?(?:转|转给|切到|切换到|转到|走|转远端)\s*(?:远端|远程)?\s*claude|(?:问|咨询|请|让|叫|给|找|用|交给|调用|听听|征求|参考|求助|ask|consult)\s*(?:一下|下|问|远端|一下远端|远程|一声|个|一问|下远端|\s){0,4}\s*(?:claude(?![a-z])|尔湾|顾问)|^\s*claude\s*[,，:：]|(?:claude|尔湾|顾问)\s*(?:帮忙|来|先|进行|给我)?(?:看|审|复核|评估|分析|判断|给建议|怎么说|有何建议))/i.test(text);
+  const off=noCloud||/(?:不要|不用|不让|不请|拒绝|不问|禁止|无需|别|without|no)\s*(?:再|请|问|用|调用|使用|让)?\s*(?:CC(?![a-z])|Claude Code)|(?:只用|仅用|仅限|只让|只要)\s*(?:ds|deepseek|本机)|(?:不要|不用|禁止|不准|别|不得|无需|不必|不让|勿|不问|不咨询|不发|不调|不想|不希望|不能|拒绝).{0,10}(?:claude|顾问|尔湾|远端|外发)|不外发|不出本机|(?<!无法在|不能在|没法在)本机完成|(?:without|no)\s+claude/i.test(text);
+  const explicitly=!off&&/(?:请|用|让|问|给|交给|调用|咨询)\s*CC(?![a-z])|(?:^\/claude\b|^(?:请)?(?:先)?(?:转|转给|切到|切换到|转到|走|转远端)\s*(?:远端|远程)?\s*claude|(?:问|咨询|请|让|叫|给|找|用|交给|调用|听听|征求|参考|求助|ask|consult)\s*(?:一下|下|问|远端|一下远端|远程|一声|个|一问|下远端|\s){0,4}\s*(?:claude(?![a-z])|尔湾|顾问)|^\s*claude\s*[,，:：]|(?:claude|尔湾|顾问)\s*(?:帮忙|来|先|进行|给我)?(?:看|审|复核|评估|分析|判断|给建议|怎么说|有何建议))/i.test(text);
   const solo=/(?:无需|不用|不要|停止|取消|禁止|不必|别)\s*(?:再|继续)?\s*(?:协作|派发|分派|委派|派活|开团队|用团队|用\s*worker)/i.test(text);
-  const reverse=!off&&!solo&&/(?:claude\s*[\d.]*\s*(?:作为|担任|做|当|负责)?\s*(?:主控|主持|主导|主模型|lead)|(?:传回|回传给?|交回|返回给?)\s*claude\s*[\d.]*\s*(?:来|做|继续)?\s*(?:判断|决策|指挥)|(?:对话|主控).{0,12}claude.{0,24}(?:执行.{0,8}(?:ds|deepseek)|(?:ds|deepseek).{0,8}执行))/i.test(text);
+  const reverse=!off&&!solo&&/(?:CC\s*(?:作为|担任|做|当|负责)?\s*(?:主控|主导|主模型)|claude\s*[\d.]*\s*(?:作为|担任|做|当|负责)?\s*(?:主控|主持|主导|主模型|lead)|(?:传回|回传给?|交回|返回给?)\s*claude\s*[\d.]*\s*(?:来|做|继续)?\s*(?:判断|决策|指挥)|(?:对话|主控).{0,12}claude.{0,24}(?:执行.{0,8}(?:ds|deepseek)|(?:ds|deepseek).{0,8}执行))/i.test(text);
   return {off:off||solo,noCloud,explicitly:explicitly&&!solo,solo,reverse};
 }
 // Strip an explicit address and a clearly separate local handoff only. Ordinary
 // questions (including comparisons of DS and Claude) keep their original wording.
 function advisorQuestion(text){
+  text=text.replace(/^((?:请|请你)?(?:先)?(?:请|用|让|问|交给|调用|咨询)\s*)(?:CC(?![a-z])|Claude Code\b)/i,'$1Claude');
   const lead=/^(?:\/claude\b|(?:这次|这轮|本轮)?(?:请你|请)?(?:帮我)?(?:先)?(?:调用|咨询|问问?|请|让|叫|找|用|交给|转给?|转到|切换到|切到|走|求助|ask|consult)\s*(?:一下|下|个)?\s*(?:远端|远程)?\s*(?:claude(?![a-z])|顾问|尔湾)|claude(?=\s*[,，:：]))[，,。:：\s]*/i;
   if(!lead.test(text))return text;
   const body=text.replace(lead,'').replace(/^(?:opus|sonnet|haiku|fable)(?:\s*\d+(?:\.\d+)*)?(?:\s*[,，:：]\s*|\s+(?=请|给|帮|检索|查找|核对))/i,'').replace(/^(?:请|让)\s*(?:它|他|Claude(?![a-z]))\s*/i,'');
@@ -66,7 +67,7 @@ function literatureTask(text){
   const plain=text.replace(/\x60{3}[\s\S]*?\x60{3}|^>.*$|「[^」]*」|“[^”]*”|"[^"\n]*"|\x60[^\x60]*\x60/gm,'');
   if(/(?:是否需要|要不要|需不需要|为什么要|如何进行|怎么进行).{0,12}文献调研/.test(plain))return false;
   if(/(?:不要|无需|不做|不用|别|禁止|跳过|取消|暂不)[^，,。；;\n]{0,10}(?:调研|检索|查找|文献|论文|核对|核查|查证|搜索|Crossref)|自动路由|(?:如何|怎么)(?:开|关|用|做|设置|启用)|能自动|(?:解释|翻译|改写|润色|举例|什么是).{0,8}(?:文献调研|这句话|指令|提示词)|文献调研(?:是什|的意思|功能|选项)|do not (?:search|research)/i.test(plain))return false;
-  return /文献(?:调研|检索|核查|核对|搜集|搜索)|(?:查找|搜集|检索|调研|搜|查|找|核对|核查|验证|核实|查证|整理|给出).{0,32}(?:论文|文献|参考资料|DOI\b)|(?:文献|论文).{0,12}(?:核实|核对|查证)|(?:find|verify|search for|look up).{0,32}\b(?:papers|citations|references|dois?)\b|(?:perform|conduct|do) (?:a )?literature review/i.test(plain);
+  return /(?:文献|论文)(?:调研|检索|核查|核对|搜集|搜索)|(?:找|检索|搜索|查找|查阅|调研|查询)(?:一下)?[。！!，,\s]*[^。！!\n]{0,90}(?:论文|文献|DOI\b)|(?:查找|搜集|检索|调研|搜|查|找|核对|核查|验证|核实|查证|整理|给出|查询|研究).{0,32}(?:论文|文献|参考资料|DOI\b)|(?:文献|论文).{0,12}(?:核实|核对|查证)|(?:find|verify|search for|look up).{0,32}\b(?:papers|citations|references|dois?)\b|(?:perform|conduct|do) (?:a )?literature review/i.test(plain);
 }
 function prepare(question,evidence,secrets=[]){
   const q=String(question||'').trim(),e=String(evidence||'').trim();
@@ -80,16 +81,18 @@ function prepare(question,evidence,secrets=[]){
   return {body,digest};
 }
 const material=(...args)=>prepare(...args).body;
-async function consult({db,project,account,question,evidence,secrets,signal,transport,expectedRev,progress=()=>{}}){
-  const {body,digest}=prepare(question,evidence,secrets);
+async function consult({db,project,account,question,evidence,secrets,signal,transport,expectedRev,progress=()=>{},cc}){
+  const {body,digest}=cc?{body:question,digest:hash(JSON.stringify([cc.mode,cc.id,question]))}:prepare(question,evidence,secrets);
   const auth=db.valid(project,account);
   if(!auth)throw new Notice('请先在「DS 智能协作」中授权当前项目。');
   if(expectedRev&&expectedRev!==auth.rev)throw new Notice('项目授权已变更。');
+  if(cc&&(auth.site==='irvine'||!['lead','research'].includes(auth.ccRole)||(cc.mode!=='research'&&auth.ccRole!=='lead')||sensitive(question,secrets)||Buffer.byteLength(question)>150000))throw new Notice('当前授权不允许该 CC 任务，或任务含敏感信息、长度超限。');
   const route=transport||(auth.site==='irvine'?installed():require('./ssh-route.cjs').createSSH(auth.site));
   const view=await db.management.current();
   const allowed=filter(await catalog(route),view?.policy);
   const model=allowed.find(m=>m.id===auth.model);
   if(!model)throw new Notice('项目所选顾问模型已不可用，请重新选择。');
+  if(cc&&model.efforts.includes('high'))model.effort='high';
   signal.throwIfAborted();
   const entry=await db.reserve(project,account,digest);
   const watch=db.management.monitor(view,signal);
@@ -105,8 +108,12 @@ async function consult({db,project,account,question,evidence,secrets,signal,tran
     const permit=async()=>{guard();await db.management.authorize(view,model.id,model.effort);guard();};
     await permit();
     notify.permit=permit;
-    answer=await route.submit({job:entry.job,text:body,model:model.id,effort:model.effort},signal,guard,notify);
+    answer=await route.submit({job:entry.job,text:body,model:model.id,effort:model.effort,...(cc?{cc}:{})},signal,guard,notify);
     if(!answer?.ok){
+      if(cc&&answer?.code==='MAX_TURNS'){
+        await db.finish(entry.job,'unknown',null,'MAX_TURNS');settled=true;
+        throw Object.assign(new Notice('CC 已到本轮工具轮次上限。进度以工具回执为准，请核对后继续，不会自动重发。'),{stopReason:'max_turn_requests'});
+      }
       if(auth.site!=='irvine'&&answer?.code==='LOGIN_REQUIRED'){
         await db.finish(entry.job,'not-sent',null,'LOGIN_REQUIRED');settled=true;
         throw new Notice('个人 SSH 的 Claude 登录已过期。请在「新机接入」核对指纹，勾选「重新登录本人 Claude」，在官方窗口完成登录。本次未重发。');
@@ -119,7 +126,7 @@ async function consult({db,project,account,question,evidence,secrets,signal,tran
     guard();
     const clean=redactContacts(answer.text,secrets);
     if(sensitive(clean,secrets))throw new Notice('顾问回复中检测到敏感信息，已暂停转交。');
-    return {job:entry.job,text:clip(clean,14000),model:answer.model,effort:answer.effort,input:answer.input,output:answer.output};
+    return {job:entry.job,text:clip(clean,cc?52000:14000),...(cc?{web:answer.web}:{}),model:answer.model,effort:answer.effort,input:answer.input,output:answer.output};
   } catch(err){
     if(signal.aborted&&signal.reason instanceof Notice)throw signal.reason;
     throw err;

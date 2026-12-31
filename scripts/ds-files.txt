@@ -28,6 +28,8 @@ node/managed.cjs
 node/status.cjs
 node/turn.cjs
 node/ssh-route.cjs
+node/cc-session.cjs
+node/cc-task.cjs
 node/connection-error.cjs
 node/desktop.cjs
 node/guide.cjs

@@ -7,6 +7,7 @@ const {report,count}=require('./usage.cjs');
 const quota=require('./quota.cjs');
 const nap=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 const siteOK=s=>s==='irvine'||/^ssh:[a-f0-9]{64}$/.test(s);
+const validRole=(role,site)=>role===undefined||role==='text'||(site!=='irvine'&&['research','lead'].includes(role));
 const limitOK=n=>n==='unlimited'||(Number.isInteger(n)&&n>=1&&n<=100);
 const integer=x=>Number.isSafeInteger(x)&&x>=0?x:0;
 const counters=['input','output','cacheRead','cacheWrite','calls'];
@@ -65,6 +66,7 @@ function state(dir=root()){
           if(!p||p.name.toLowerCase()!==normalized)return changed();
           if(p.epoch!==management.epoch())return denied('主控授权状态已变化，请重新授权项目。');
           if(!siteOK(p.site))return denied('原顾问连接无效，请重新检查连接。');
+          if(!validRole(p.ccRole,p.site))return denied('Claude 角色无效，请重新核对项目授权。');
           if(inherited&&p.includeSubdirs!==true)return denied('上级目录已授权，但没有勾选「包含子目录」。请单独授权当前项目，或重新选择上级目录并勾选后确认。');
           if(p.account!==account)return denied('已授权的 DeepSeek 账号与当前对话不同。请切回原账号或用当前账号重新授权。');
           if(inherited&&privatePath(current.real))return denied('私密目录不继承上级授权。');
@@ -82,7 +84,7 @@ function state(dir=root()){
     if((!direct&&!blocked)||(direct&&direct.account!==account))return null;
     const p=resolveGrant(db,project,account,true).grant;
     if(!p)return null;
-    return {name:p.name,model:p.model,site:p.site==='irvine'?'irvine':'ssh',limit:p.limit,literature:p.literature===true,
+    return {name:p.name,model:p.model,site:p.site==='irvine'?'irvine':'ssh',limit:p.limit,literature:p.literature===true,...(p.ccRole?{ccRole:p.ccRole}:{}),
       rev:p.rev,directRev:direct?.rev??null,account};
   }
   const inherit=(project,account,choice)=>change(db=>{
@@ -93,15 +95,17 @@ function state(dir=root()){
     delete db.blockedInheritance?.[hash(project.real.toLowerCase())];
     if(resolveGrant(db,project,account).grant?.rev!==current.rev)throw new Notice('无法确认继承范围，原记录未改动。');
   });
-  async function grant(project,account,model,limit,site='irvine',includeSubdirs=false,literature=false){
+  async function grant(project,account,model,limit,site='irvine',includeSubdirs=false,literature=false,ccRole='text'){
     if(!siteOK(site))throw new Notice('顾问连接无效。');
     if(typeof includeSubdirs!=='boolean'||(includeSubdirs&&privatePath(project.real)))throw new Notice('子目录授权范围无效。');
+    if(ccRole!=='text'&&privatePath(project.real))throw new Notice('私密目录不能启用 CC 角色。');
+    if(!validRole(ccRole,site))throw new Notice('CC 联网与主导仅支持个人 SSH。');
     if(typeof literature!=='boolean')throw new Notice('调研设置无效。');
     if(!/^(sonnet|opus|haiku|fable)$/.test(model)||!limitOK(limit)||!account)throw new Notice('请选择有效模型，设置每天 1–100 次或勾选「每日不限次」。');
     return change(db=>{
       if(folderId(project.real).key!==project.key)throw new Notice('目录已变化，请重新选择。');
       delete db.blockedInheritance?.[hash(project.real.toLowerCase())];
-      db.projects[project.key]={name:project.real,account,site,model,limit,includeSubdirs,literature,rev:randomUUID(),epoch:management.epoch()};
+      db.projects[project.key]={name:project.real,account,site,model,limit,includeSubdirs,literature:literature||ccRole!=='text',...(ccRole!=='text'?{ccRole}:{}),rev:randomUUID(),epoch:management.epoch()};
     });
   }
   const revoke=key=>change(db=>{
@@ -162,7 +166,7 @@ function state(dir=root()){
     const db=read(),day=today(),rows=db.ledger.filter(r=>r.day===day&&r.status!=='not-sent');
     const last=db.ledger.at(-1),epoch=management.epoch();
     return {day,last:last?{ts:last.ts,status:last.status,code:last.code,site:last.site==='irvine'?'irvine':'ssh'}:null,projects:Object.entries(db.projects).filter(([,p])=>p.epoch===epoch).map(([key,p])=>({key,name:p.name,limit:p.limit,
-      ...(p.includeSubdirs===true?{includeSubdirs:true}:{}),...(p.literature===true?{literature:true}:{}),
+      ...(p.includeSubdirs===true?{includeSubdirs:true}:{}),...(p.literature===true?{literature:true}:{}),...(p.ccRole?{ccRole:p.ccRole}:{}),
       model:p.model,site:p.site==='irvine'?'irvine':'ssh',used:rows.filter(r=>(r.budgetKey??r.project)===key).length})),
       usage:Object.values(db.usage).filter(row=>row.day===day),unknown:rows.filter(r=>r.status!=='ok').length};
   }

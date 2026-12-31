@@ -2,9 +2,9 @@
   "schemaVersion": 3,
   "id": "ds-workbench",
   "name": "DS 智能协作",
-  "version": "1.0.3",
+  "version": "1.1.0",
   "minCindyVersion": "0.1.216",
-  "description": "用自己的 DeepSeek API 读写项目、运行终端和调用 Cindy 工具。内置个人 SSH 接入向导，可按项目授权尔湾或个人 SSH 文字顾问。模型调用消耗相应额度。仅支持本人 Windows x64。",
+  "description": "用自己的 DeepSeek API 读写项目、运行终端和调用 Cindy 工具。内置个人 SSH 接入向导，支持 Claude Code 主导本机任务、联网调研和按需请 DS 协助。模型调用消耗相应额度。仅支持本人 Windows x64。",
   "launch": "resident",
   "entry": "main.js",
   "node": {
@@ -18,7 +18,7 @@
     {
       "id": "ds-router",
       "name": "DS 智能协作",
-      "description": "DS 负责本机操作，可按授权咨询尔湾。",
+      "description": "按项目选择 Claude Code 或 DS 主导，使用 Cindy 审批。",
       "protocol": "acp",
       "entry": "node/agent.cjs"
     }
@@ -30,5 +30,5 @@
     "title": "DS 智能协作",
     "html": "panel.html"
   },
-  "releaseNotes": "邮箱和疑似手机号自动脱敏，保留其余正文。项目授权新增「包含子目录」和「文献调研自动路由」，默认关闭。子项目可共用父目录额度。调研时 Claude 给候选，DS 用 Crossref 核对题名、年份与 DOI，只追加本轮登记条目。「只用 DS」跳过顾问。「顾问状态」可查授权来源和调研开关。"
+  "releaseNotes": "个人 SSH 新增「CC 主导」与「CC 联网调研」。Claude Code 可搜索和读取公开网页，主导模式可在 Cindy 审批下使用本机项目工具，遇阻向 DS 求助。文献由 DS 用 Crossref 复核后追加。旧授权默认不变，请在项目授权里选择角色并确认。「只用 DS」优先。"
 }
