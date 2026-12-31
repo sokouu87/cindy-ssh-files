@@ -8,7 +8,7 @@ const desktop=require('./desktop.cjs');
 const diagnosis=require('./connection-error.cjs');
 
 const messages={
-  56:'Claude Code 版本不满足纯文字顾问要求。请更新远端 Claude Code 后再连接。',
+  56:'无法确认纯文字保护选项。请保留现有配对，按本机窗口提示核对远端 Claude Code。',
   21:'没有完成配对。请检查个人公钥和回执，再从当前步骤继续。',
   22:'密钥未解锁。请让本人在 Windows 提示中允许使用密钥代理并输入口令。',
   23:'登录未完成。请继续连接，由账号本人在官方 Claude Code 窗口操作。',

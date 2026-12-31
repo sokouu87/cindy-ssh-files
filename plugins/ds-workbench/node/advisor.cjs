@@ -89,6 +89,10 @@ async function consult({db,project,account,question,evidence,secrets,signal,tran
     notify.dispatching=()=>{started=true;};
     answer=await route.submit({job:entry.job,text:body,model:model.id,effort:model.effort},signal,guard,notify);
     if(!answer?.ok){
+      if(auth.site!=='irvine'&&answer?.code==='LOGIN_REQUIRED'){
+        await db.finish(entry.job,'not-sent',null,'LOGIN_REQUIRED');settled=true;
+        throw new Notice('个人 SSH 的 Claude 登录已过期。请在「新机接入」核对指纹，勾选「重新登录本人 Claude」，在官方窗口完成登录。本次未重发。');
+      }
       const sent=started&&!['LIMIT','QUOTA','LINK_SETUP','LINK_DOWN','DENIED','BUSY','LINK_BUSY','UNAVAILABLE'].includes(answer?.code);
       await db.finish(entry.job,sent?'unknown':'not-sent',null,answer?.code);settled=true;
       throw new Notice(sent?'顾问结果未知，可能已消耗额度。不会自动重发。':auth.site==='irvine'?(errors[answer?.code]||'尔湾未接受本次咨询。'):'个人 SSH 顾问未接受请求，请重新检查连接。');

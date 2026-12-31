@@ -55,6 +55,7 @@
       </div>
       <div id="confirmFields" hidden><p id="serverFp" class="mono"></p>
         <label class="tick"><input type="checkbox" id="trust">我已核对管理端显示的服务器指纹</label>
+        <label class="tick" id="renewRow" hidden><input type="checkbox" id="renewLogin">重新登录本人 Claude（登录过期时勾选）</label>
         <button id="finish" class="primary" data-action="finish" disabled>打开本机窗口完成登录</button>
       </div>
       <div class="row"><button data-action="sshCheck" id="sshCheck" hidden>检查连接与订阅</button><button data-tab="grant" id="toGrant" hidden>授权项目</button><button data-action="sshRefresh">重新检测</button></div>
@@ -100,6 +101,6 @@
    <div id="counts"></div><p class="warn" id="unknown" hidden></p></article>
   <article><h2>本人 Claude 周额度</h2><p>多台电脑共用同一个订阅。0.2 只记本机实际用量。缺少服务方周窗口读数时，不估算百分比。</p><p class="small">下一版按终端汇总，再加入周窗口校准。当前项目的每日咨询上限独立计算。</p></article>
 </section>
-<footer>DS 智能协作 <span id="version">0.2.3</span>　·　Windows 本机试用</footer>
+<footer>DS 智能协作 <span id="version">0.2.4</span>　·　Windows 本机试用</footer>
 </main>
 </body></html>

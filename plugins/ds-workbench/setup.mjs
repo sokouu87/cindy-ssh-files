@@ -38,6 +38,31 @@ async function remote(config, command, run) {
   }
   return result;
 }
+const required=['--safe-mode','--restricted','--strict-mcp-config','--tools','--disallowedTools','--no-session-persistence','--permission-mode','--no-chrome','--output-format','--max-turns'];
+// Some releases hide --max-turns in help. --version alone also succeeds with
+// unknown switches, so require the option's own parser to reject a non-number.
+// Both checks stop in argument parsing without a prompt or a model request.
+export function advisoryProbe(executable) {
+  return [
+    'C='+remotePath(executable),
+    'export NO_COLOR=1 LC_ALL=C',
+    'H=$("$C" --help) || exit 46',
+    'for k in '+required.join(' ')+'; do',
+    '  case "$H" in *" $k "*|*" $k,"*) continue;; esac',
+    '  if [ "$k" = --max-turns ]; then',
+    '    diagnostic=$("$C" --max-turns cindy-check --version 2>&1); status=$?',
+    '    if [ "$status" = 1 ]; then',
+    '      case "$diagnostic" in',
+    '        *"option \'--max-turns <turns>\' argument \'cindy-check\' is invalid"*)',
+    '          "$C" --max-turns 1 --version >/dev/null 2>&1 && continue;;',
+    '      esac',
+    '    fi',
+    '  fi',
+    '  printf "%s" "$k"; exit 46',
+    'done',
+    'printf ok'
+  ].join('\n');
+}
 export async function preflight(config, run=runSshOneShot) {
   const detect = 'test "$(id -u)" -ne 0 || exit 41\n' +
     'test "$(uname -s)" = Linux && command -v bash >/dev/null && command -v base64 >/dev/null || exit 42\n' +
@@ -63,8 +88,10 @@ export async function preflight(config, run=runSshOneShot) {
     throw Object.assign(new Error('请用远端本人账号运行 claude auth login 完成授权。'),{code:'LOGIN_REQUIRED'});
   if(status.code!==0 || account?.loggedIn!==true) fail('无法确认登录状态，请核实远端官方 Claude Code 版本。');
   if(account.authMethod !== 'claude.ai') fail('没有确认是本人的 Claude 订阅登录。请在远端检查 claude auth status 和 /status，排除其他计费来源。');
-  const caps=await remote(resolved,'C='+remotePath(resolved.remoteClaude)+'; H=$("$C" --help) || exit 46; '+
-    'for k in --safe-mode --restricted --strict-mcp-config --tools --disallowedTools --no-session-persistence --max-turns --permission-mode --no-chrome --output-format; do case "$H" in *"$k"*) ;; *) exit 46;; esac; done; printf ok',run);
-  if(caps.code!==0||caps.stdout.trim()!=='ok')throw Object.assign(Error('远端 Claude Code 缺少纯文字保护选项，请先更新。'),{code:'ADVISER_MODE'});
+  const caps=await remote(resolved,advisoryProbe(resolved.remoteClaude),run);
+  if(caps.code!==0||caps.stdout.trim()!=='ok'){
+    const option=required.includes(caps.stdout.trim())?' '+caps.stdout.trim():'';
+    throw Object.assign(Error('无法核实 Claude Code 纯文字保护选项'+option+'。请保留配对，核对远端版本后重新检查。'),{code:'ADVISER_MODE'});
+  }
   return resolved;
 }

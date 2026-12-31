@@ -73,7 +73,7 @@ function usage(data){
   shown('unknown',unknown>0);
   set('unknown',unknown+' 笔咨询在途或结果未知。保留次数记录，不把缺失用量算成零。');
   set('last',last?'上次咨询 · '+routeName(last.site)+' · '+new Date(last.ts).toLocaleString('zh-CN')+' · '+
-    (last.status==='ok'?'收到回复':last.code==='DENIED'?'请求被拒绝，请检查 Claude 登录和终端的模型权限':last.status==='not-sent'?'未发送':last.status==='reserved'?'等待回执':'结果未知，未重发'):'');
+    (last.status==='ok'?'收到回复':last.code==='LOGIN_REQUIRED'?'登录已过期，请在新机接入中重新登录本人 Claude':last.code==='DENIED'?'请求被拒绝，请检查 Claude 登录和终端的模型权限':last.status==='not-sent'?'未发送':last.status==='reserved'?'等待回执':'结果未知，未重发'):'');
 }
 function clearChoice(){choice=null;shown('consent',false);}
 function resetModels(){
@@ -82,6 +82,7 @@ function resetModels(){
 }
 function clearPin(){
   hostPin='';$('trust').checked=false;$('finish').disabled=true;shown('confirmFields',false);
+  $('renewLogin').checked=false;shown('renewRow',false);
 }
 function renderSSH(s){
   pairState=s;clearTimeout(timer);
@@ -105,7 +106,7 @@ function renderSSH(s){
   $('publicLine').value=s.publicKey||'';set('pubFp','新机指纹　'+(s.keyFingerprint||''));
   if((phase==='login'||phase==='ready')&&!s.need){
     hostPin=s.serverFingerprint;shown('confirmFields');set('serverFp','已记录的主机指纹　'+hostPin);
-    set('finish',s.ready?'重新打开登录检查':'打开本机窗口完成登录');
+    shown('renewRow');set('finish',s.ready?'打开本机窗口检查或登录':'打开本机窗口完成登录');
   }
   const last=s.last;
   set('sshResult',last&&!last.ok?last.reason:s.ready?'已保存个人 SSH 配对。可随时复查登录，不会重复创建用户。':'');
@@ -193,7 +194,7 @@ async function action(act,button){
   if(act==='finish'||act==='pair'||act==='node-install'){
     if(act==='finish'&&(!hostPin||!$('trust').checked))throw Error('请先确认主机指纹。');
     if(act==='pair'&&!preview)throw Error('请先核对邀请。');
-    const params=act==='finish'?{expected:hostPin,receipt:$('receipt').value.trim()}:act==='pair'?{invite:preview.invite}:{};
+    const params=act==='finish'?{expected:hostPin,receipt:$('receipt').value.trim(),renewLogin:$('renewLogin').checked}:act==='pair'?{invite:preview.invite}:{};
     renderSSH(await rpc(act,params));return;
   }
 }

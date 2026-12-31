@@ -29,6 +29,9 @@ function parse(data,model){
   let a;
   try{a=JSON.parse(data);}catch{return {ok:false,code:'UNKNOWN'};}
   const u=a?.usage;
+  if(a?.type==='result'&&a.is_error===true&&u?.input_tokens===0&&u?.output_tokens===0&&
+    typeof a.result==='string'&&/^(?:Failed to authenticate:\s*)?(?:OAuth session expired|Login expired|Login reached its time limit|Not logged in)\b/i.test(a.result))
+    return {ok:false,code:'LOGIN_REQUIRED'};
   if(a?.type!=='result'||a.is_error||a.subtype!=='success'||typeof a.result!=='string'||!a.result.trim()||
      a.num_turns!==1||a.permission_denials?.length||!u||
      !Number.isSafeInteger(u.input_tokens)||!Number.isSafeInteger(u.output_tokens)||u.input_tokens<0||u.output_tokens<=0)
@@ -77,8 +80,10 @@ function createSSH(site,home=os.userInfo().homedir,override={}){
     const result=await run(cfg,command(verify(),req.model),{signal,body:req.text,timeout:125000,maxOutputBytes:512*1024,
       guard:()=>{verify();guard();},dispatching:()=>progress?.dispatching?.()});
     if(!result.bodySent)return {ok:false,code:'LINK_DOWN'};
-    if(result.code!==0||result.signal)return {ok:false,code:'UNKNOWN'};
-    return parse(result.stdout,req.model);
+    if(result.signal)return {ok:false,code:'UNKNOWN'};
+    const answer=parse(result.stdout,req.model);
+    if(result.code!==0&&answer.code!=='LOGIN_REQUIRED')return {ok:false,code:'UNKNOWN'};
+    return answer;
   }
   return {check,catalog,submit};
 }

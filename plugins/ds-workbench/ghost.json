@@ -2,7 +2,7 @@
   "schemaVersion": 3,
   "id": "ds-workbench",
   "name": "DS 智能协作",
-  "version": "0.2.3",
+  "version": "0.2.4",
   "minCindyVersion": "0.1.216",
   "description": "用自己的 DeepSeek API 读写项目、运行终端和调用 Cindy 工具。内置个人 SSH 接入向导，可按项目授权尔湾或个人 SSH 文字顾问。模型调用消耗相应额度。仅支持本人 Windows x64。",
   "launch": "resident",
@@ -30,5 +30,5 @@
     "title": "DS 智能协作",
     "html": "panel.html"
   },
-  "releaseNotes": "修复手机和桌面端点名 Claude 时的分工错误。清晰分句中的顾问问题会单独发送，DS 根据真实回执在本机继续操作。自动求助的建议与命令输出分开。保留原项目授权、每日不限次设置和用量，无需重配终端。"
+  "releaseNotes": "修复个人 SSH 把帮助页未列出的 --max-turns 误判为不支持的问题。保留单轮、禁工具等全部限制。已配对的电脑可以在新机接入中勾选「重新登录本人 Claude」恢复过期登录，无需重建密钥或邀请。包含 0.2.3 的顾问分工修复。"
 }

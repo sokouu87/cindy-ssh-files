@@ -33,7 +33,7 @@ export async function perform(home,options,overrides={}) {
   return withOwnerLock(lock,async()=>{
     const state=pairing.inspect(home);
     const request=pairing.operation(state,options.action,{
-      invite:'CINDY-INVITE '+options.address+' '+options.port,receipt:options.receipt,
+      invite:'CINDY-INVITE '+options.address+' '+options.port,receipt:options.receipt,renewLogin:options.renewLogin,
       expected:state.serverFingerprint??(options.receipt?pairing.receipt(options.receipt,state.user).serverFingerprint:undefined)
     });
     if(!isDeepStrictEqual(options,request))throw new Error('配对信息已变化，请刷新向导。');

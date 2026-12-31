@@ -118,13 +118,16 @@ export async function ensureRemote(cfg,user,key,io) {
   if(r.code!==0)throw diagnosis.fault(diagnosis.classify(r));
   if(r.stdout.trim()!==user)fail('远端用户名与预期不符，已停止。');
   io.say('已通过 SSH 主机与个人账号验证。正在检查远端运行环境和 Claude 登录状态…');
-  try{await io.preflight(cfg);}catch(e){
-    if(e.code!=='LOGIN_REQUIRED')throw e;
-    io.say('\n轮到账号本人操作。请先暂停屏幕共享。仅在官方 Claude Code 中登录，勿转发授权链接或验证码。');
-    if(!/^y$/i.test(await io.ask('本人现在准备好登录 Claude 了吗？[y/N]')))fail('已暂停。本人稍后重新打开向导即可继续。');
-    await io.login(cfg);
+  try{
     await io.preflight(cfg);
+    if(io.panel?.renewLogin!==true)return;
+  }catch(e){
+    if(e.code!=='LOGIN_REQUIRED')throw e;
   }
+  io.say('\n轮到账号本人操作。请先暂停屏幕共享。仅在官方 Claude Code 中登录，勿转发授权链接或验证码。');
+  if(!/^y$/i.test(await io.ask('本人现在准备好登录 Claude 了吗？[y/N]')))fail('已暂停。本人稍后重新打开向导即可继续。');
+  await io.login(cfg);
+  await io.preflight(cfg);
 }
 async function getPairing(home,base,io) {
   const dir=link.linkHome(home), file=path.join(dir,'link.json');

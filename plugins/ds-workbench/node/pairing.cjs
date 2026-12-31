@@ -103,7 +103,8 @@ function operation(state,action,input={}) {
   if(action==='finish' && ['reply','login','ready'].includes(state.stage)){
     const checked=receipt(state.receipt||input.receipt,state.user);
     if(input.expected!==checked.serverFingerprint)stop('服务器指纹与刚才的预览不符，请重新核对。');
-    return {action,address:state.address,port:state.port,user:state.user,publicKey:state.publicKey,receipt:checked.receipt};
+    const renew=input.renewLogin===true&&state.stage!=='reply';
+    return {action,address:state.address,port:state.port,user:state.user,publicKey:state.publicKey,receipt:checked.receipt,...(renew?{renewLogin:true}:{})};
   }
   stop('这一步已经变化，请刷新向导后继续。');
 }
