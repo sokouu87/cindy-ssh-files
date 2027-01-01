@@ -6,7 +6,11 @@ const {Notice,hiddenValue,visibleMaterial,winPS,windowsEnv,clip,privatePath,sens
 // Decide before starting a command. Use a regular, canonical installation,
 // never PATH or the project. A failure cannot switch shells and replay work.
 function terminalHost(){
-  const dir=process.env.ProgramW6432||process.env.ProgramFiles;
+  // Cindy's plugin environment can omit both Program Files variables.
+  const root=path.parse(process.env.SystemRoot||process.env.WINDIR||'').root||
+    (process.env.SystemDrive||'')+'\\';
+  const dir=process.env.ProgramW6432||process.env.ProgramFiles||
+    (/^[a-z]:[\\/]$/i.test(root)&&path.join(root,'Program Files'));
   if(dir&&/^[a-z]:[\\/]/i.test(dir)){
     const exe=path.join(dir,'PowerShell','7','pwsh.exe');
     try{
