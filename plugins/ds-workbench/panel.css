@@ -21,3 +21,23 @@ nav{flex-wrap:wrap;row-gap:0}
 #deviceList .tick{margin:0}
 #control select{max-width:100%;min-width:0}
 #control .policyModels{display:flex;flex-wrap:wrap;gap:10px 18px;margin-top:12px}
+
+.projectActions .primary{display:inline-flex;align-items:center;justify-content:center;gap:7px}
+.projectActions svg{flex:none}
+.projectSteps,.projectResult,.joinProject{margin-top:15px;padding:14px 16px;border-radius:12px;background:var(--surface);border:1px solid var(--line);overflow-wrap:anywhere}
+.projectSteps,.projectHelp p,.projectResult{font-size:13px}
+.projectSteps b,.projectResult strong,.projectHelp b{color:var(--link)}
+.projectResult{margin-bottom:0;background:var(--tint);border-color:color-mix(in srgb,var(--brand) 25%,var(--line))}
+.projectResult p:first-child{margin-top:0}
+.projectResult.warn{background:var(--caution);border-color:color-mix(in srgb,var(--danger) 22%,var(--line))}
+.projectResult.warn strong,.projectResult.warn p:first-child{color:var(--danger)}
+.projectResult p{color:var(--ink);white-space:pre-line;unicode-bidi:plaintext}
+.projectResult .small{color:var(--muted)}
+.projectHelp{padding:0;margin:12px 0 0;border:0;background:transparent}
+.projectHelp summary{color:var(--link);font-size:13px}
+.pathRow{display:flex;align-items:center;gap:8px}
+.pathRow input{flex:1;min-width:0}
+.pathRow button{flex:none;margin:0}
+.joinProject{background:var(--tint)}
+.joinProject>button{margin-top:12px}
+@media(max-width:420px){.projectActions button,.joinProject>button{width:100%}.projectSteps,.projectResult,.joinProject{padding:12px}}

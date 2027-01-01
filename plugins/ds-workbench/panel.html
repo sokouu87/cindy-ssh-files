@@ -17,16 +17,33 @@
 <div class="notice" role="status" id="notice" tabindex="-1" hidden></div>
 <section id="desk">
   <article class="hero">
-    <div class="spread"><span class="eyebrow">本机助手</span><span class="badge" id="ready">检测中</span></div>
-    <h2>第一步 · 选好本机项目文件夹</h2>
-    <p>先在 Cindy「新建任务」选择项目文件夹。没有项目？在桌面新建一个空文件夹即可。</p>
-    <div class="row"><button class="primary" data-action="chooseProject">选择项目文件夹</button><button data-tab="grant">项目授权</button></div>
-    <p class="small">这里可以查找和复制路径，不会自动切换任务或授予访问权限。</p>
-    <div id="projectHint" hidden><label for="projectPath">在新建任务中选择这个文件夹</label>
-    <input id="projectPath" readonly><button data-copy="projectPath">复制路径</button>
-    <p>回到 Cindy → 新建任务 → 选择项目。把路径粘贴到文件夹窗口的地址栏，回车并确认。选好模型后发「当前项目」核对。</p></div>
-    <details><summary>看到“创建任务失败”或分支提示？</summary><p>点「返回编辑」，确认选中了仍可打开的本机文件夹。仍然失败时，换空文件夹测试。只有原项目失败时先检查 Git 状态，不要直接丢弃改动。</p></details>
-    <p>打开项目，选择「DS 智能协作 · Flash」或 Pro。文件、PowerShell 和 Cindy 工具在这台电脑执行，电脑和手机可接着用。</p>
+    <span class="eyebrow">本机项目</span>
+    <h2>要处理哪个项目？</h2>
+    <p>读写本机文件，请选项目所在的文件夹。只聊天或看附件可以跳过。</p>
+    <div class="row projectActions">
+      <button class="primary" data-action="ensureProject" id="openProject"><svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M3 7V5a1 1 0 0 1 1-1h6l2 3h8a1 1 0 0 1 1 1v3M3 7v12h15l4-8H7l-4 8"/></svg><span data-label>从工作台选文件夹</span></button>
+      <button data-action="chooseProject">查找并复制路径</button>
+    </div>
+    <p class="small">在侧栏新建或找到任务，不会自动跳转、发送或修改 Claude 授权。新任务可能用其他模型，新目录可能按设置初始化 Git。</p>
+    <div id="projectResult" class="projectResult" role="status" aria-atomic="true" hidden></div>
+    <div id="projectHint" hidden>
+      <label for="projectPath">仅查路径，任务目录未切换</label>
+      <div class="pathRow"><input id="projectPath" readonly dir="ltr"><button data-copy="projectPath">复制路径</button></div>
+      <p class="small">在 Cindy 的文件夹选择窗口中，将路径粘贴到地址栏，按回车后确认。</p>
+    </div>
+    <div class="projectSteps">
+      <b>已经写好消息？</b> 在原输入框右上方点「对话」或当前项目名，选已有项目。没找到就点「新建项目」→「选择已有文件夹」。核对文字、附件和模型后再发送。
+    </div>
+    <details class="projectHelp"><summary>手动选项目与常见问题</summary>
+      <p><b>第一次选项目</b>　在「新建」页或原草稿上方，点「对话」→「新建项目」。看到「认识项目」时点「继续新建项目」。</p>
+      <p><b>使用已有文件夹</b>　点「本地文件夹」→「选择已有文件夹」，核对项目目录后点「创建项目」。只填名称会创建新目录。若菜单直接显示「选择其他项目文件夹」，可直接选目录。</p>
+      <p><b>核对目录</b>　点任务输入框下方的目录名，在文件管理器核对完整路径。使用「DS 智能协作」时，单独发「当前项目」可在本机查看目录名。</p>
+      <p><b>创建任务失败</b>　先看侧栏，避免重复创建。若有「返回编辑」，点它核对原稿和附件。检查文件夹能否打开，在「设置 → 模型供应商」检查连接，并在输入框下方选可用模型。</p>
+      <p><b>分支操作失败</b>　先保留改动，查看 Git 状态。使用「新建独立副本」时，检查仓库是否已有提交。只有确定要直接修改原目录时才关闭它。无需重新授权。</p>
+    </details>
+  </article>
+  <article>
+    <div class="spread"><h2>DeepSeek 连接</h2><span class="badge" id="ready">检测中</span></div>
     <div class="row"><button class="primary" data-action="dsCheck">检查 DS 连接</button><button data-action="settings">管理 API 账号</button></div>
     <p class="small" id="dsText">推理经过 DeepSeek API。文件操作、PowerShell 和本轮授权的工具在本机运行。</p>
   </article>
@@ -36,7 +53,7 @@
     <div class="item"><div><b>个人 SSH</b><p id="sshState">检查配对中…</p></div><button data-tab="ssh">接入或复查</button></div>
     <div class="item"><div><b>尔湾 · 已有终端</b><p id="oldState">检查安装中…</p></div><button data-action="old">检测目录</button></div>
     <p class="small" id="last"></p>
-    <button data-tab="grant" class="wide">管理项目授权 →</button>
+    <button data-tab="grant" class="wide">项目授权 →</button>
   </article>
   <details><summary>怎么试第一轮</summary>
    <ol><li>先建一个空白项目，试试「只用 DS，新建 hello.py 并运行，告诉我真实输出」。</li>
@@ -73,6 +90,13 @@
       </div>
       <div class="row"><button data-action="sshCheck" id="sshCheck" hidden>检查连接与订阅</button><button data-tab="grant" id="toGrant" hidden>项目设置</button><button data-action="sshRefresh">重新检测</button></div>
       <p id="sshResult" class="small"></p>
+      <div id="joinProject" class="joinProject" hidden>
+        <b>连接完成，选本机项目</b>
+        <p>需要读写项目时，从这里新建或找到侧栏任务。只聊天可以跳过。已有草稿请在原输入框上方点「对话」或项目名选目录。</p>
+        <button class="primary" data-action="ensureProject" id="joinOpenProject">选择本机项目文件夹</button>
+        <p class="small">不跳转、不发送、不更改 Claude 授权。请核对新任务的模型。Cindy 可能按设置初始化 Git。</p>
+        <div id="joinProjectResult" class="projectResult" role="status" aria-atomic="true" hidden></div>
+      </div>
     </article>
     <details><summary>原来已经装过个人 SSH 插件</summary><p>同一个 Windows 用户可沿用原密钥和已核对的主机记录。首次使用请完成一次登录和纯文字检查。无需重新开户或安装文件桥。一个 Windows 用户沿用一个个人 SSH 配置。</p><p>仅在点击后打开 Windows 交互窗口。创建的私钥留在这台电脑。若需要启动密钥代理，Windows 会另行询问。关闭窗口后可重新检测并继续。</p></details>
   </div>
@@ -112,7 +136,7 @@
   </div>
 </section>
 <section id="grant" hidden>
-  <article><h2>项目分工与授权</h2><p>只在需要更改默认模型、主导方或子目录范围时设置。原有分工和撤销记录继续生效。</p>
+  <article><h2>项目分工与授权</h2><p>这里只调整 Claude 协作范围和分工，不切换任务目录。要处理本机文件，请在工作台或原任务中选项目。原有分工和撤销记录继续生效。</p>
     <label for="account">DeepSeek 账号</label><select id="account"></select>
     <div id="siteChoice"><label for="site">Claude 连接</label><select id="site"><option value="irvine">尔湾 · 旧终端</option><option value="ssh">个人 SSH · 本机配对</option></select></div>
     <div class="row"><button data-action="check" id="loadModels">检查顾问连接</button></div>
@@ -127,7 +151,7 @@
     </div>
     <p class="small" id="modelTip"></p>
     <p class="small">个人任务不限次数，服务商按实际使用量计费。原图直接交给 Claude 或 DeepSeek Flash，Pro 由 Flash 协助看图。</p>
-    <button data-action="pick" id="pick" disabled>选择项目文件夹</button>
+    <button data-action="pick" id="pick" disabled>选择 Claude 协作目录</button>
     <div id="consent" hidden><p id="choice" class="mono"></p><p id="policy"></p>
     <div class="row"><button class="primary" data-action="grant">确认授权此项目</button><button data-action="cancelGrant">取消</button></div>
     <div id="inheritChoice" hidden><p id="inheritNote" class="small"></p><button data-action="inherit">改用上级授权</button></div></div>
@@ -212,6 +236,6 @@
     </div>
   </article>
 </section>
-<footer>DS 智能协作 <span id="version">1.0.3</span>　·　Windows 本机试用</footer>
+<footer>DS 智能协作 <span id="version">—</span>　·　Windows 本机试用</footer>
 </main>
 </body></html>

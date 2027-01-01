@@ -63,7 +63,7 @@ async function handle(x){
       phase='opening';
       let project;
       try{project=folderId(p.cwd);}
-      catch{throw new Notice('请点「返回编辑」→ 选择可打开的本机项目文件夹。找不到路径？打开「DS 智能协作 → 工作台 → 选择项目文件夹」，复制路径后回到 Cindy 选择该目录。');}
+      catch{throw new Notice('当前工作目录无法打开。请点「返回编辑」，核对目录、原稿、附件和模型。要换目录，在原输入框选择项目。找不到路径可在「DS 智能协作 → 工作台 → 查找并复制路径」查看。');}
       const key=await apiKey(accountDir);
       if(!key){phase='ready';return fail('请在「DS 智能协作」供应商设置添加 DeepSeek API Key，或配置当前用户的 DEEPSEEK_API_KEY。',-32000);}
       if(phase!=='opening')return fail('任务已经关闭。');

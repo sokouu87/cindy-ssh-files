@@ -13,12 +13,24 @@ function info(msg,error=false){
   if(msg&&!error)noticeTimer=setTimeout(()=>shown('notice',false),9000);
 }
 function badge(id,msg,ok){set(id,msg);$(id).classList.toggle('ok',!!ok);}
-function rpc(method,params={}){
+const pickers=new Set(['ensureProject','chooseProject','pick']);
+let lateWorkspace;
+function rpc(method,params={},onLate){
   const id=crypto.randomUUID();
   return new Promise((resolve,reject)=>{
-    const stop=setTimeout(()=>{pending.delete(id);reject(Error('尚未收到插件确认，请先刷新核对状态。'));},['adminCheck','check'].includes(method)?80000:38000);
+    // A selection can create a task. A missing ACK is not permission to open a second dialog.
+    const picker=pickers.has(method);
+    const stop=setTimeout(()=>{
+      // A native picker can outlive our wait. Only its original view may accept a late result.
+      if(onLate&&pending.get(id)?.acked)lateWorkspace={id,display:onLate};
+      pending.delete(id);reject(Error('尚未收到插件确认，请先刷新核对状态。'));
+    },picker?300000:['adminCheck','check'].includes(method)?80000:38000);
     const send=()=>bus.postMessage({type:'request',method,id,params});
-    const retry=setTimeout(()=>{if(pending.has(id)&&!pending.get(id).acked)send();},900);
+    const retry=setTimeout(()=>{
+      if(!pending.has(id)||pending.get(id).acked)return;
+      if(!picker){send();return;}
+      clearTimeout(stop);pending.delete(id);reject(Error('插件还未确认，请先核对窗口和侧栏。'));
+    },picker?5000:900);
     pending.set(id,{finish:r=>{
       clearTimeout(stop);clearTimeout(retry);pending.delete(id);
       if(r?.notice)reject(Error(r.notice));else resolve(r);
@@ -27,11 +39,17 @@ function rpc(method,params={}){
 }
 bus.onmessage=({data})=>{
   const hit=pending.get(data?.id);
-  if(!hit)return;
+  if(!hit){
+    if(lateWorkspace&&data?.id===lateWorkspace.id&&data.type==='result'){
+      const {display}=lateWorkspace;lateWorkspace=null;display(data.result);
+    }
+    return;
+  }
   if(data.type==='ack')hit.acked=true;
   if(data.type==='result')hit.finish(data.result);
 };
 function tab(name){
+  if(current!==name){clearProject();if(current==='grant')clearChoice();}
   current=name;
   if(name!=='control'){$('hubCode').value='';shown('hubCodeBox',false);$('manageCode').value='';}
   for(const id of ['desk','ssh','grant','usage','control'])shown(id,id===name);
@@ -39,6 +57,7 @@ function tab(name){
   window.scrollTo(0,0);info('');
 }
 function side(id){
+  clearProject();
   shown('invite',id==='invite');shown('join',id==='join');
   document.querySelectorAll('[data-view]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.view===id)));
 }
@@ -95,6 +114,7 @@ function clearPin(){
   $('renewLogin').checked=false;shown('renewRow',false);
 }
 function renderSSH(s){
+  if(pairState.ready!==undefined&&(s.ready!==pairState.ready||s.busy||s.serverFingerprint!==pairState.serverFingerprint))clearProject();
   pairState=s;clearTimeout(timer);
   shown('reuseHost',!!(s.ready&&s.address&&s.port));
   shown('requestBox',false);$('requestOut').value='';
@@ -118,7 +138,7 @@ function renderSSH(s){
   shown('joinFields',!s.need&&phase==='start');
   shown('pairFields',!s.need&&phase==='key');
   shown('replyFields',!s.need&&phase==='reply');
-  shown('sshCheck',s.ready);shown('toGrant',s.ready);
+  shown('sshCheck',s.ready);shown('toGrant',s.ready);shown('joinProject',!!s.ready&&!s.busy);
   if(phase==='key'){preview=s;set('pairInfo','此电脑已有未完成的申请，继续使用相同身份。');}
   $('publicLine').value=s.publicKey||'';set('pubFp','新机指纹　'+(s.keyFingerprint||''));
   if((phase==='login'||phase==='ready')&&!s.need){
@@ -357,11 +377,63 @@ function networkNote(r){
     r.via==='UNKNOWN'?'未确认网卡，请核对路由。':'';
   return '网卡 '+r.via+' · 网页出口 '+(r.ip==='-'?'未取得':r.ip)+'。'+tip+'网页出口仅供参考，SSH 来源以服务器记录为准。';
 }
+const projectErrors={
+  CANCELLED:'已取消或账号已切换。请先检查侧栏，任务可能已经创建。不会自动重试。',
+  BUSY:'已有选择窗口或确认卡，请先处理它。',
+  RATE_LIMITED:'刚刚打开过选择器，请稍等 3 秒再选。',
+  PERMISSION_DENIED:'工作区权限或当前账号可能已变化。先核对侧栏和账号，再检查 Cindy 插件更新权限。',
+  UNSUPPORTED:'此版本或环境无法从工作台选目录，请在 Cindy 桌面版手动选择。',
+  INVALID_REQUEST:'这里不能直接选择工作区，请在本机的 Cindy 新建任务时选目录。',
+  DIR_NOT_FOUND:'找不到文件夹。请检查移动硬盘或目录位置，再核对侧栏。',
+  NOT_DIRECTORY:'请选择一个可打开的本机文件夹。请先核对侧栏中的任务。',
+  HOST_NOT_READY:'Cindy 的任务服务还没准备好，请先查看侧栏，或手动选择。',
+  INTERNAL:'暂时无法确认结果。先检查选择窗口和侧栏。没有新任务时，检查 Cindy 默认模型的供应商连接，再手动选择项目和可用模型。'
+};
+let folderPending=false,projectView=0;
+function clearProject(){
+  projectView++;lateWorkspace=null;
+  for(const id of ['projectResult','joinProjectResult']){$(id).replaceChildren();shown(id,false);}
+  shown('projectHint',false);$('projectPath').value='';
+}
+function projectFeedback(id,r){
+  const root=$(id),created=r?.state==='created',reused=r?.state==='reused';
+  // An accidental second click must not erase the task we just found.
+  if(!root.hidden&&r?.state==='RATE_LIMITED'){info(projectErrors.RATE_LIMITED);return;}
+  root.replaceChildren();root.classList.toggle('warn',!created&&r?.state!=='CANCELLED');
+  function line(tag,value,style){
+    const el=document.createElement(tag);el.textContent=value;if(style)el.className=style;root.append(el);
+  }
+  if(created||reused){
+    line('strong',created?'已在侧栏新建空任务':'找到已有任务，未自动跳转');
+    if(created){
+      line('p','请在侧栏打开「本机项目任务」，也可能在「对话」分组。发送前在输入框下方确认模型为「DS 智能协作」。');
+    }else{
+      line('p','旧任务可能使用其他工作副本或模型。先核对分支、历史和模型。做新事情请新建任务。');
+    }
+    line('p',(r.name?'所选文件夹「'+r.name+'」。':'')+'点任务输入框下方的目录名，用文件管理器核对实际工作目录。','small');
+  }else{
+    line('p',Object.hasOwn(projectErrors,r?.state)?projectErrors[r.state]:projectErrors.INTERNAL);
+    if(!['CANCELLED','BUSY','RATE_LIMITED'].includes(r?.state))
+      line('p','手动选择时，在「新建」页或原草稿上方点「对话」或项目名，选已有项目。若需添加，点「新建项目」，首次使用点「继续新建项目」，再点「选择已有文件夹」。','small');
+  }
+  shown(id);
+}
+async function openProject(button){
+  const id=button.id==='joinOpenProject'?'joinProjectResult':'projectResult';
+  const view=++projectView;
+  lateWorkspace=null;shown('projectHint',false);$('projectPath').value='';
+  const display=r=>{if(view===projectView)projectFeedback(id,r);};
+  try{display(await rpc('ensureProject',{},display));}
+  catch{display({state:'INTERNAL'});}
+}
 async function action(act,button){
+  if(act==='ensureProject')return openProject(button);
   if(act==='chooseProject'){
+    const view=projectView;
     const r=await rpc(act);
-    if(r.cancelled){info('已取消，没有更改任务或授权。');return;}
-    $('projectPath').value=r.path;shown('projectHint');info('已选好路径。请回到新建任务打开同一目录。');return;
+    if(view!==projectView)return;
+    if(r.cancelled){info('已取消路径查找，未切换任务。');return;}
+    $('projectPath').value=r.path;shown('projectHint');info('已找到路径。如需复制，请点「复制路径」。');return;
   }
   if(act?.startsWith('control'))return controlAction(act,button);
   if(['saveQuota','undoQuota','saveWeights','resetWeights'].includes(act)){
@@ -382,7 +454,7 @@ async function action(act,button){
     updateReport(await rpc('importReport',{snapshot:$('incoming').value.trim()}));
     $('incoming').value='';$('device').value='all';renderReport();info('已更新该设备的本周快照。');return;
   }
-  if(act==='refresh'){if(current==='control')return controlAction('controlView',button);await refresh();if(current==='usage')updateReport(await rpc('report'));info('已刷新本机状态。');return;}
+  if(act==='refresh'){clearProject();if(current==='control')return controlAction('controlView',button);await refresh();if(current==='usage')updateReport(await rpc('report'));info('已刷新本机状态。');return;}
   if(act==='settings'){
     const r=await fetch('/harnesses/open-settings',{method:'POST',body:JSON.stringify({id:'ds-router'})});
     if(!r.ok)throw Error('请打开 Cindy 设置 → 模型供应商 → DS 智能协作。');
@@ -420,7 +492,11 @@ async function action(act,button){
   if(act==='pick'){
     if(checked!==$('site').value)throw Error('请先核对连接。');
     const cfg={site:checked,ccRole:$('ccRole').value,account:$('account').value,model:$('model').value,includeSubdirs:$('includeSubdirs').checked};
+    clearChoice();
+    const view=projectView;
     const r=await rpc('pick',{account:cfg.account});
+    if(view!==projectView)return;
+    if(checked!==cfg.site||cfg.site!==$('site').value||cfg.account!==$('account').value||cfg.model!==$('model').value||cfg.ccRole!==$('ccRole').value||cfg.includeSubdirs!==$('includeSubdirs').checked)throw Error('配置已变化，请重新核对后选择协作目录。');
     if(r.cancelled){clearChoice();info('已取消选择，没有新增授权。');return;}
     choice={...cfg,ticket:r.ticket};
     set('choice',r.path);set('policy',roleNote(cfg.ccRole)+'将允许'+(cfg.includeSubdirs?'这个项目及其子目录':'仅这个项目')+'向 '+routeName(cfg.site)+' '+names[cfg.model]+' 发送任务所需原文。每日不限次，服务商用量照常计算。');
@@ -509,11 +585,21 @@ document.addEventListener('click',async e=>{
   if(b.dataset.tab){tab(b.dataset.tab);if(b.id==='toGrant'){$('site').value='ssh';resetModels();}if(current==='control')try{showControl(await rpc('control',{action:'view'}));}catch(err){info(err.message,true);}if(current==='usage')try{updateReport(await rpc('report'));}catch(err){info(err.message,true);}return;}
   if(b.dataset.view){side(b.dataset.view);return;}
   if(b.dataset.copy){await copy(b.dataset.copy);return;}
-  info('');const old=b.textContent;b.setAttribute('aria-busy','true');
-  const later=setTimeout(()=>{b.textContent='等待中…';},350);
+  const selecting=pickers.has(b.dataset.action);
+  if(selecting){
+    if(folderPending){info('请先处理已打开的选择窗口。');return;}
+    folderPending=true;
+    if(b.dataset.action!=='ensureProject')clearProject();
+  }
+  const view=projectView;
+  info('');const label=b.querySelector('[data-label]')||b,old=label.textContent;b.setAttribute('aria-busy','true');
+  const later=setTimeout(()=>{label.textContent='等待中…';},350);
   try{await action(b.dataset.action,b);}
-  catch(err){info(err.message,true);}
-  finally{clearTimeout(later);if(b.textContent==='等待中…')b.textContent=old;b.removeAttribute('aria-busy');}
+  catch(err){if(!selecting||view===projectView)info(err.message,true);}
+  finally{
+    if(selecting)folderPending=false;
+    clearTimeout(later);if(label.textContent==='等待中…')label.textContent=old;b.removeAttribute('aria-busy');
+  }
 });
 $('trust').onchange=()=>{$('finish').disabled=!$('trust').checked;};
 $('inviteLine').oninput=()=>{preview=null;shown('pairFields',false);};

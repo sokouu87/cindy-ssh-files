@@ -172,7 +172,7 @@ function projectInfo(project){
   if(!project.real)return {label:'当前项目',dialogue:false};
   const dialogue=/(?:^|[\\/])(?:dialogues[\\/]\d{4}-\d{2}-\d{2}[\\/][^\\/]+|dialogue-recovery[\\/][a-f0-9]{64})$/i.test(project.real);
   const name=path.basename(project.real);
-  return {dialogue,label:dialogue?'Cindy 普通对话目录':sensitive(name)||privatePath(name)?'当前项目（目录名已隐藏）':'当前项目「'+name+'」'};
+  return {dialogue,label:dialogue?'疑似 Cindy 普通对话目录':sensitive(name)||privatePath(name)||/[\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]/.test(name)?'当前项目（目录名已隐藏）':'当前项目「'+name+'」'};
 }
 // 写入意图、明确的文件名和要发给 CC 的公开主题分别判断。
 const outputVerbs=/写入(?:到|至)?|写到|写进|写在|写成|放入(?:到|至)?|放到|放进|放在|附到|附在|(?<!增)加到|加入|加进|添加(?:到|至|进)|存到|存入|存为|存成|存进|插入(?:到|至)?|加在|登记到|归档到|填入|贴到|写回|列入|收录到|添加在|合并(?:到|至|进)|同步(?:到|至)|另存为?|记到|记入|记录(?:到|在|进)|录入|汇总(?:到|成|进)|整理(?:到|至|成|进)|输出(?:到|至|为|成)|补充(?:到|至|进)?|落盘到?|追加(?:到|至|进)?|保存(?:到|至|为|成)?|导出(?:到|至|为|成)?|更新|生成|(?<![-\w])(?:write|writing|append(?:ing)?|save|saving|export(?:ing)?|add(?:ing)?|put|update|store|record)(?![-\w])/gi;
@@ -928,10 +928,11 @@ async function execute(session,params,io,deps,progress){
     return {stopReason:'end_turn'};
   }
   if(scoped&&text==='当前项目'){
-    speak(workspace.label+'。'+identity+'本次仅查本机，未调用模型。');
+    speak(workspace.label+'。'+identity+'本次仅查本机，未调用模型。\n目录名不能确认完整路径。请在当前任务中用系统文件管理器打开工作目录，核对实际位置。只聊天或看附件可跳过选项目。');
     return {stopReason:'end_turn'};
   }
-  if((workspace.dialogue||notes?.length||/\[Referenced conversation\]|SESSION_REFERENCE_DATA_V1/i.test(text))&&
+  // A directory name cannot identify a handoff. New attachments have their own checks below.
+  if(!media&&(notes?.length||/\[Referenced conversation\]|SESSION_REFERENCE_DATA_V1/i.test(text))&&
       /(?:继续|接着|恢复|续跑|上次|上轮|上回)/.test(current||text)&&
       /(?:项目|日志|目录|缓存|训练|脚本|仓库|代码|工程|文件|工作区|checkpoint)/i.test(text)&&
       project.real&&!fs.readdirSync(project.real).length){
