@@ -1279,7 +1279,7 @@ async function batchFiles(project,args,{signal,secrets,checkBatch}){
     const hint=indexReady?' 恢复清单 '+path.join(backup,'index.json'):planStamp?' 请核对未完成的移动计划 '+path.join(backup,'pending.json'):'';
     throw new Notice(reason+note+hint);
   }
-  const text='已'+(backup?'移动':restorePlans.has(args)?'恢复':'复制')+'并核对 '+files.length+' 个文件。'+
+  const text='已'+(backup?'移动':restorePlans.has(args)?'恢复':'复制')+'并核对 '+files.length+' 个文件。逐一比对了每对源文件和目标文件的 SHA-256，全部一致。'+
     (backup?'原件和恢复清单保留在 '+path.join(backup,'index.json')+'。':'');
   return {ok:true,written:true,verified:true,count:files.length,text};
 }
