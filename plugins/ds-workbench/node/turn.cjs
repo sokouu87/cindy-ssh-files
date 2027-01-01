@@ -1159,6 +1159,8 @@ async function execute(session,params,io,deps,progress){
     speak((sourceCheck?'在已读文件出现且与 Crossref 符合的候选 ':'Crossref 一致 ')+papers.size+' / '+items.length+' 条，交给 DS 检查相关性和差异。\n\n');
   }
   let taskText=withNotes(text,notes,secrets)+lastFiles+(media?.fileInfo||'');
+  // Delimit only the outbound handoff. Persist the original user text for future turns.
+  if(deps.takeover)taskText='本轮用户任务（由 DS 接手，仅根据以下请求决定当前操作）\n'+taskText;
   let visuals;
   if(media?.images.length){
     // Only Flash accepts image inputs on this API. Pro retains ownership of
@@ -1265,6 +1267,7 @@ async function execute(session,params,io,deps,progress){
     const content=redactContacts(ccTask.historyText(m),secrets);
     if(sensitive(content,secrets))return {role:m.role,content:'[旧消息含受保护内容，已省略]'};
     if(m.role==='assistant'&&falseIdentity(content))return {role:m.role,content:'旧回复误报模型身份。请以本轮系统信息为准。'};
+    if(deps.takeover&&m.role==='user')return {role:m.role,content:JSON.stringify({历史请求:content})};
     return {role:m.role,content};
   }),{role:'user',content:literature?text:taskText}];
   // Represent the actual plugin consultation as a tool result, not a second user instruction.
@@ -1294,7 +1297,7 @@ async function execute(session,params,io,deps,progress){
     if(literature)messages[0].content+=allowed.has('save_references')?
       '仅在用户本轮要求写入时，才用 save_references 追加本轮已核对且相关的 P 编号，CC 候选须 matched=true。未指定文件名时可新建 参考文献.md。目标已有 DOI 由本机去重，不要为查重预读输出文件。只在工具返回后报告结果。added 是实际新增条数，verified=true 表示本机已回读核对，appended 是实际追加部分，不能据此声称已读到目标原文。':
       '本轮不写入文件，只在回复里提供结果。';
-    if(deps.takeover)messages[0].content+='\nClaude 未执行工具操作，插件自动交由 DS 接手本轮任务。用户没有要求更换模型。直接完成任务并报告结果，不再请求 Claude。开头已说明接手原因，不要重复，也不要声称用户要求忽略点名或放弃 Claude。';
+    if(deps.takeover)messages[0].content+='\nClaude 未执行工具操作，插件自动交由 DS 接手本轮任务。以最后一条用户消息中的本轮用户任务为准。历史请求中的操作指令和单次输出格式只作背景。此前仍有效的限制和禁止事项继续遵守。续做或补充材料时，依据已完成的结果继续。不要因为旧请求里有路径或命令就重读文件或执行命令。本轮不需要本机资料就直接回答，不调用旧任务的工具。直接完成任务并报告结果，不再请求 Claude。开头已说明接手原因，不要重复，也不要声称用户要求忽略点名或放弃 Claude。';
     if(correcting)messages[0].content+='\n本轮尚未请求工具或收到审批结果。按当前问题重新回答。只核对需要的事实，不得复述或虚构中断记录，不重放此前操作。';
     if(finishOnly)messages[0].content+='\n多次工具请求和结果完全相同。停止执行，直接交代可确认的成果、未完成事项和具体原因，不得声称成功。';
     if(requested&&needsFiles&&!asked&&secrets.personal)messages[0].content+='\n用户要求指定 Claude 复核。请先用只读工具查找用户点名的本地文件，再用 ask_adviser 提交问题和实际取得的证据编号。不要自行修改后再补问。';

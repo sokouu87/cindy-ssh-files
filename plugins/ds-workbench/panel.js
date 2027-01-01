@@ -19,10 +19,10 @@ function rpc(method,params={},onLate){
   const id=crypto.randomUUID();
   return new Promise((resolve,reject)=>{
     // A selection can create a task. A missing ACK is not permission to open a second dialog.
-    const picker=pickers.has(method);
+    const picker=pickers.has(method),view=projectView;
     const stop=setTimeout(()=>{
       // A native picker can outlive our wait. Only its original view may accept a late result.
-      if(onLate&&pending.get(id)?.acked)lateWorkspace={id,display:onLate};
+      if(onLate&&view===projectView&&pending.get(id)?.acked)lateWorkspace={id,display:onLate};
       pending.delete(id);reject(Error('尚未收到插件确认，请先刷新核对状态。'));
     },picker?300000:['adminCheck','check'].includes(method)?80000:38000);
     const send=()=>bus.postMessage({type:'request',method,id,params});
@@ -114,7 +114,11 @@ function clearPin(){
   $('renewLogin').checked=false;shown('renewRow',false);
 }
 function renderSSH(s){
-  if(pairState.ready!==undefined&&(s.ready!==pairState.ready||s.busy||s.serverFingerprint!==pairState.serverFingerprint))clearProject();
+  // Pairing changes do not invalidate a local workspace selection on the desk.
+  if(current!=='desk'&&pairState.ready!==undefined&&(s.ready!==pairState.ready||!!s.busy!==!!pairState.busy||s.serverFingerprint!==pairState.serverFingerprint)){
+    if(folderPending||lateWorkspace)info('接入状态已变化，请先核对原窗口和侧栏。');
+    clearProject();
+  }
   pairState=s;clearTimeout(timer);
   shown('reuseHost',!!(s.ready&&s.address&&s.port));
   shown('requestBox',false);$('requestOut').value='';
@@ -406,9 +410,9 @@ function projectFeedback(id,r){
   if(created||reused){
     line('strong',created?'已在侧栏新建空任务':'找到已有任务，未自动跳转');
     if(created){
-      line('p','请在侧栏打开「本机项目任务」，也可能在「对话」分组。发送前在输入框下方确认模型为「DS 智能协作」。');
+      line('p','请在侧栏打开「本机项目任务」，也可能在「对话」分组。发送前在输入框右下角确认模型为「DS 智能协作」。');
     }else{
-      line('p','旧任务可能使用其他工作副本或模型。先核对分支、历史和模型。做新事情请新建任务。');
+      line('p','先在侧栏的项目或「对话」分组找最近的任务。旧任务可能使用其他工作副本或模型，请核对分支、历史和模型。做新事情请新建任务。');
     }
     line('p',(r.name?'所选文件夹「'+r.name+'」。':'')+'点任务输入框下方的目录名，用文件管理器核对实际工作目录。','small');
   }else{
@@ -421,7 +425,7 @@ function projectFeedback(id,r){
 async function openProject(button){
   const id=button.id==='joinOpenProject'?'joinProjectResult':'projectResult';
   const view=++projectView;
-  lateWorkspace=null;shown('projectHint',false);$('projectPath').value='';
+  shown('projectHint',false);$('projectPath').value='';
   const display=r=>{if(view===projectView)projectFeedback(id,r);};
   try{display(await rpc('ensureProject',{},display));}
   catch{display({state:'INTERNAL'});}
@@ -454,7 +458,14 @@ async function action(act,button){
     updateReport(await rpc('importReport',{snapshot:$('incoming').value.trim()}));
     $('incoming').value='';$('device').value='all';renderReport();info('已更新该设备的本周快照。');return;
   }
-  if(act==='refresh'){clearProject();if(current==='control')return controlAction('controlView',button);await refresh();if(current==='usage')updateReport(await rpc('report'));info('已刷新本机状态。');return;}
+  if(act==='refresh'){
+    const hadPicker=folderPending||!!lateWorkspace;
+    clearProject();
+    if(current==='control')return controlAction('controlView',button);
+    await refresh();
+    if(current==='usage')updateReport(await rpc('report'));
+    info(hadPicker?'已刷新本机状态。旧的选择结果不会再显示，请先核对原窗口和侧栏。':'已刷新本机状态。');return;
+  }
   if(act==='settings'){
     const r=await fetch('/harnesses/open-settings',{method:'POST',body:JSON.stringify({id:'ds-router'})});
     if(!r.ok)throw Error('请打开 Cindy 设置 → 模型供应商 → DS 智能协作。');
@@ -588,6 +599,7 @@ document.addEventListener('click',async e=>{
   const selecting=pickers.has(b.dataset.action);
   if(selecting){
     if(folderPending){info('请先处理已打开的选择窗口。');return;}
+    if(lateWorkspace){info('上次选择仍待确认，请先看原窗口和侧栏。若窗口已关闭，请点「刷新」核对后再选。');return;}
     folderPending=true;
     if(b.dataset.action!=='ensureProject')clearProject();
   }
