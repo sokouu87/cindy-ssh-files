@@ -22,7 +22,7 @@ const str=description=>({type:'string',description});
 const int=description=>({type:'integer',description});
 const filename=str('项目内相对路径，或 Cindy 允许的额外目录中的绝对路径');
 const readTools=[
-  schema('list_files','列出目录。返回 next_start 时用 start 继续。',{path:str('相对目录'),start:int('从第几项开始，默认 1')}),
+  schema('list_files','列出目录，不会切换工作目录。子目录文件不能省略目录前缀。返回 next_start 时用 start 继续。',{path:str('相对目录'),start:int('从第几项开始，默认 1')}),
   schema('read_file','读取文本和原文件指纹。普通文本首行报告全文件编码、换行和正文 TAB，核对格式优先复读，不需要运行命令。行号后的第一个 TAB 是显示分隔符。支持 UTF-8、带 BOM 的 UTF-16 及常见 GBK。返回 next_start 和 next_column 时用 start、column 继续。',{path:filename,start:int('起始行，默认 1'),column:int('首行起始列，按 UTF-16 计数，默认 1'),lines:int('行数，默认 180')},['path']),
   schema('search_text','递归查找文本，默认跳过依赖、版本库和常用 .gitignore 规则。收到 next_cursor 后原样传入 cursor 继续。',{query:str('字面量'),path:str('相对目录或文件'),pattern:str('文件名或路径模式，如 *.ts、src/**/*.js'),ignore_case:{type:'boolean'},include_ignored:{type:'boolean'},cursor:str('续查位置')},['query'])
 ];
@@ -509,7 +509,7 @@ function* linesOf(text){
   }
   yield text.slice(offset);
 }
-function readPage(doc,args,continuation,describeFormat){
+function readPage(doc,args,continuation,describeFormat,location){
   const start=Number.isSafeInteger(args.start)?Math.max(1,args.start):1;
   const col=Number.isSafeInteger(args.column)?Math.max(1,args.column):1;
   const lines=Number.isSafeInteger(args.lines)?Math.min(500,Math.max(1,args.lines)):180;
@@ -548,16 +548,25 @@ function readPage(doc,args,continuation,describeFormat){
     const ends=/\r\n?|\n/g;
     while(ends.test(doc.text))total++;
   }
-  return 'sha256 '+wireDigest(doc.digest)+' · '+total+' 行'+format+'\n'+
+  const source=location?' · 来源'+(location.includes('/')?'':'（项目根目录，不能代替子目录同名文件）')+' '+JSON.stringify(location):'';
+  return 'sha256 '+wireDigest(doc.digest)+' · '+total+' 行'+format+source+'\n'+
     (rows.length?rows.join('\n'):continuation?'已超过文件末尾':'')+(next?'\n（续读 next_start='+next[0]+' next_column='+next[1]+'）':'');
 }
-function listPage(project,args){
-  const entries=fs.readdirSync(resolveInside(project,args.path||'.'),{withFileTypes:true})
+// Keep the actual resolved path with the evidence. A directory listing
+// never changes the base used by a later read, edit or shell command.
+function toolPath(project,absolute){
+  return (contains(project.real,absolute)?path.relative(project.real,absolute):absolute).replaceAll(path.sep,'/');
+}
+function listPage(project,args,personal){
+  const directory=resolveInside(project,args.path||'.');
+  const parent=personal?toolPath(project,directory):'';
+  const prefix=parent?parent.replace(/\/$/,'')+'/':'';
+  const entries=fs.readdirSync(directory,{withFileTypes:true})
     .filter(x=>!x.isSymbolicLink()&&!privatePath(x.name)).sort((a,b)=>a.name<b.name?-1:a.name>b.name?1:0);
   let pos=Number.isSafeInteger(args.start)?Math.max(0,args.start-1):0,bytes=0;
   const names=[];
   for(;pos<entries.length&&names.length<400;pos++){
-    const e=entries[pos],line=e.name+(e.isDirectory()?'/':'');
+    const e=entries[pos],line=prefix+e.name+(e.isDirectory()?'/':'');
     bytes+=Buffer.byteLength(line)+1;if(bytes>16800)break;names.push(line);
   }
   return (names.join('\n')||(entries.length?'已到目录末尾':'空目录'))+
@@ -569,7 +578,8 @@ function search(project,args,exclude,secrets){
   // Match offsets in the original string. Unicode casing can change its length.
   let matcher;
   if(secrets?.personal&&args.regex===true){
-    try{matcher=new RegExp(query,args.ignore_case===true?'iu':'u');}
+    const insensitive=query.startsWith('(?i)')&&query.length>4;
+    try{matcher=new RegExp(insensitive?query.slice(4):query,insensitive||args.ignore_case===true?'iu':'u');}
     catch{throw new Notice('正则表达式不合法，请检查括号、转义或改用字面量。');}
   }else matcher=args.ignore_case===true?new RegExp(query.replace(/[.*+?^$()|[\]{}\\]/g,'\\$&'),'iu'):null;
   const cursor=args.cursor??'1:1';
@@ -613,6 +623,7 @@ function search(project,args,exclude,secrets){
   }
   const root=resolveInside(project,args.path||'.');
   const single=fs.statSync(root).isFile();
+  const settings=[];
   const candidates=single?(exclude?.(root)||pattern&&!path.matchesGlob(path.basename(root),pattern)?[]:[root]):files(root);
   scan:for(const f of candidates){
     if(++index<first)continue;
@@ -629,8 +640,13 @@ function search(project,args,exclude,secrets){
       bytes+=st.size;doc=documentOf(f);
     }catch{skipped++;continue;}
     let n=0;
-    for(const line of linesOf(visibleMaterial(doc.text,secrets,f).text)){
+    const view=visibleMaterial(doc.text,secrets,f).text;
+    // For a single mixed file point to ordinary setting lines, without
+    // returning unmatched content or reading any other file.
+    const mixedFile=single&&secrets?.personal&&view!==doc.text;
+    for(const line of linesOf(view)){
       if(++n<(index===first?lineStart:1))continue;
+      if(mixedFile&&settings.length<8&&!line.includes(hiddenValue)&&/^\s*["']?[\p{L}_][\p{L}\p{N}_.-]*["']?\s*[:=](?!=|>)/u.test(line))settings.push(n);
       const match=matcher?line.search(matcher):line.indexOf(query);if(match<0)continue;
       let from=Math.max(0,match-100),to=match+query.length+150;
       if(/[\udc00-\udfff]/.test(line.charAt(from)))from--;
@@ -640,7 +656,11 @@ function search(project,args,exclude,secrets){
       rows.push(row);length+=Buffer.byteLength(row)+1;
     }
   }
-  return (rows.join('\n')||(next||skipped?'本页可读部分无匹配':'未发现匹配'))+
+  const mixed=secrets?.personal&&!names&&rows.some(row=>row.includes(hiddenValue));
+  const hint=settings.length&&(!rows.length||mixed)?
+    '关键词匹配不代表完整配置。本文件第 '+settings.join('、')+' 行含其他可核对的赋值。请用 read_file 按行核对键名和原值（start 传行号，lines 传 1），勿复述连接信息。\n':
+    mixed?'本次只列匹配行，其中含已隐藏的凭据。核对配置时请用 read_file 查看完整键名和上下文，勿用相近字段代替。\n':'';
+  return hint+(rows.join('\n')||(next||skipped?'本页可读部分无匹配':'未发现匹配'))+
     (skipped?'\n（跳过 '+skipped+' 项二进制、超大或不可读内容）':'')+
     (next?'\n（续查 next_cursor='+next.join(':')+'）':'');
 }
@@ -815,14 +835,29 @@ async function runPowerShell(project,command,seconds,signal,secrets){
     '  $cindyCommand=[ScriptBlock]::Create($cindySource)',
     // Clear the failed program's status only when its fallback actually
     // runs. A second native failure inside the fallback then has its own
-    // exit code, even if a later cmdlet succeeds. Leave explicit checks alone.
-    '  $cindyHandlesStatus=$cindyCommand.Ast.Find({param($v) $v -is [Management.Automation.Language.VariableExpressionAst] -and $v.VariablePath.UserPath -match "(^|:)(LASTEXITCODE|\\?)$"},$true)',
-    '  if (!$cindyHandlesStatus -and $cindySource.Contains("||")) {',
+    // exit code, even if a later cmdlet succeeds.
+    '  $cindyStatusRef={param($v) $v -is [Management.Automation.Language.VariableExpressionAst] -and $v.VariablePath.UserPath -match "(^|:)(LASTEXITCODE|\\?)$"}',
+    '  $cindyHandlesStatus=$cindyCommand.Ast.Find($cindyStatusRef,$true)',
+    '  $cindyReported=$null',
+    '  if ($cindySource.Contains("||")) {',
     '    $cindyEdits=@{}',
     '    foreach ($cindyChain in $cindyCommand.Ast.FindAll({param($v) $v.GetType().Name -eq "PipelineChainAst" -and $v.Operator -eq "OrOr"},$true)){',
     '      $cindyRhs=$cindyChain.RhsPipeline.Extent',
-    "      $cindyEdits[$cindyRhs.StartOffset]='$( $global:LASTEXITCODE=0; '",
-    "      $cindyEdits[$cindyRhs.EndOffset]=')'",
+    // Observe a final, explicit status report only if the fallback
+    // actually ran. A function, script or native program can set a new
+    // exit code even when it returns ordinary output.
+    '      if ($cindyHandlesStatus){',
+    '        $cindyTail=$cindyCommand.Ast.EndBlock.Statements[-1]',
+    '        while($cindyTail -is [Management.Automation.Language.AssignmentStatementAst]){ $cindyTail=$cindyTail.Right }',
+    '        if ($cindyChain -ne $cindyTail -or !$cindyChain.RhsPipeline.Find($cindyStatusRef,$true)){ continue }',
+    '        $cindyOutputOnly=$cindyChain.RhsPipeline.FindAll({param($n) $n -is [Management.Automation.Language.CommandAst]},$true)',
+    '        if (!$cindyOutputOnly.Count -or $cindyChain.RhsPipeline.Find({param($n) $n -is [Management.Automation.Language.ScriptBlockExpressionAst]},$true)){ continue }',
+    "        $cindyEdits[$cindyRhs.StartOffset]='$(try { '",
+    "        $cindyEdits[$cindyRhs.EndOffset]=' } finally { $cindyReported=$? })'",
+    '      } else {',
+    "        $cindyEdits[$cindyRhs.StartOffset]='$( $global:LASTEXITCODE=0; '",
+    "        $cindyEdits[$cindyRhs.EndOffset]=')'",
+    '      }',
     '    }',
     '    if ($cindyEdits.Count) {',
     '      foreach ($cindyPos in ($cindyEdits.Keys | Sort-Object -Descending)){ $cindySource=$cindySource.Insert($cindyPos,$cindyEdits[$cindyPos]) }',
@@ -863,7 +898,17 @@ async function runPowerShell(project,command,seconds,signal,secrets){
       "    if ($cindyChild -is [Diagnostics.Process] -and $cindyChild.HasExited -and $cindyChild.ExitCode -ne 0) {[Console]::Error.Write('"+nativeReceipt+"'); exit $cindyChild.ExitCode}",
       '  }'
     ]:[]),
-    "  if ($LASTEXITCODE) { [Console]::Error.Write('"+nativeReceipt+"'); exit $LASTEXITCODE }",
+    '  if ($cindyReported -eq $false) { $cindySucceeded=$false }',
+    '  if ($LASTEXITCODE -and $cindyReported) {',
+    '    foreach($cindyOutput in $cindyOutputOnly){',
+    '      $cindyName=$cindyOutput.GetCommandName()',
+    '      if (!$cindyName -or $cindyName -notmatch "^(?:Write-(?:Output|Warning|Information|Host|Verbose|Debug)|Out-(?:Host|Null)|echo|write)$"){ $cindyReported=$false; break }',
+    '      $cindyCmd=$ExecutionContext.InvokeCommand.GetCommand($cindyName,"All")',
+    '      if ($cindyCmd -is [Management.Automation.AliasInfo]){ $cindyCmd=$cindyCmd.ResolvedCommand }',
+    '      if ($cindyCmd -isnot [Management.Automation.CmdletInfo]){ $cindyReported=$false; break }',
+    '    }',
+    '  }',
+    "  if ($LASTEXITCODE -and !$cindyReported) { [Console]::Error.Write('"+nativeReceipt+"'); exit $LASTEXITCODE }",
     "  if ($cindyPriorExit) { [Console]::Error.Write('"+nativeReceipt+"'); exit $cindyPriorExit }",
     "  if (-not $cindyReturned) { [Console]::Error.WriteLine('PowerShell break/continue interrupted the command.'); exit 1 }",
     '  if (-not $cindySucceeded) {',
@@ -1300,9 +1345,10 @@ async function local(name,args,ctx){
   switch(name){
     case 'lookup_papers':return lookupPapers(args.query,ctx);
     case 'batch_files':return batchFiles(project,args,ctx);
-    case 'list_files':return ok(listPage(project,args));
+    case 'list_files':return ok(listPage(project,args,secrets?.personal&&!ctx.references));
     case 'read_file':{
-      const doc=documentOf(resolveInside(project,allowedText(args.path)));
+      const file=resolveInside(project,allowedText(args.path));
+      const doc=documentOf(file);
       if(ctx.outputReceipt){
         // Never promote a saved entry to evidence or expose the old contents of the destination.
         if(doc.digest!==ctx.outputReceipt.digest)throw new Notice('回读时目标文档已变更，结果未知。请先核对，不自动重写。');
@@ -1311,7 +1357,7 @@ async function local(name,args,ctx){
       }
       const original=doc.text,personal=secrets?.personal&&!ctx.references;
       if(personal)doc.text=visibleMaterial(original,secrets,args.path).text;
-      return ok(readPage(doc,args,!ctx.references,personal&&original===doc.text));
+      return ok(readPage(doc,args,!ctx.references,personal&&original===doc.text,personal&&toolPath(project,file)));
     }
     case 'search_text':
       if(secrets?.personal&&!ctx.references&&(args.regex===true||args.pattern!==undefined))

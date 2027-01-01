@@ -207,6 +207,9 @@ function coverConnections(input,hide=()=>hiddenValue,config=false){
     const clean=line.replace(connectionLiteral,lit=>{
       const raw=lit.slice(1,-1);
       if(!connectionAuth.test(raw))return lit;
+      // Markdown can quote a source declaration. Only a complete member
+      // access with an optional empty fallback goes on to the code checks.
+      if(!config&&lit[0]==='\x60'&&/^\s*(?:const|let|var)\s+[\w$]+\s*=\s*[a-z_$][\w$]*(?:\??\.[a-z_$][\w$]*)+(?:\s*(?:\?\?|\|\|)\s*(?:""|''))?\s*;\s*$/i.test(raw))return lit;
       if(!firstField.test(raw)&&!dbField.test(raw)&&!fieldList.test(raw))return lit;
       const field=connectionAuth.exec(raw);
       if(field.index+field[0].length===raw.length)return lit;
