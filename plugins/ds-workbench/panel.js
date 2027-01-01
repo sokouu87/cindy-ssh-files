@@ -16,7 +16,7 @@ function badge(id,msg,ok){set(id,msg);$(id).classList.toggle('ok',!!ok);}
 function rpc(method,params={}){
   const id=crypto.randomUUID();
   return new Promise((resolve,reject)=>{
-    const stop=setTimeout(()=>{pending.delete(id);reject(Error('尚未收到插件确认，请先刷新核对状态。'));},method==='check'?80000:38000);
+    const stop=setTimeout(()=>{pending.delete(id);reject(Error('尚未收到插件确认，请先刷新核对状态。'));},['adminCheck','check'].includes(method)?80000:38000);
     const send=()=>bus.postMessage({type:'request',method,id,params});
     const retry=setTimeout(()=>{if(pending.has(id)&&!pending.get(id).acked)send();},900);
     pending.set(id,{finish:r=>{
@@ -96,6 +96,8 @@ function clearPin(){
 }
 function renderSSH(s){
   pairState=s;clearTimeout(timer);
+  shown('reuseHost',!!(s.ready&&s.address&&s.port));
+  shown('requestBox',false);$('requestOut').value='';
   const single=!!s.ready!==irvineReady;
   shown('siteChoice',!single);
   const site=s.ready?'ssh':'irvine';
@@ -336,7 +338,31 @@ async function controlAction(act,button){
   if(p.action==='policy')info('主控已保存，刷新可核对终端确认状态。');
   if(p.action==='test')info('已请求自检。请稍后刷新查看步骤结果。');
 }
+let adminSite,verified,adminPoll,adminRunning=false;
+$('fpChecked').onchange=()=>{$('adminStart').disabled=adminRunning||!$('fpChecked').checked;};
+$('addSource').onchange=()=>shown('sourceRow',$('addSource').checked);
+function resultAdmin(r){
+  clearTimeout(adminPoll);
+  adminRunning=r.state==='running';$('fpChecked').onchange();
+  shown('adminResult');set('adminProgress',(r.user||'')+' '+(r.message||'本次运行尚无记录。'));
+  shown('issued',!!r.receipt);$('issuedLine').value=r.receipt||'';set('issuedPin',r.serverFingerprint||'');
+  if(r.state==='running')adminPoll=setTimeout(()=>rpc('adminStatus').then(resultAdmin).catch(()=>info('请点击查看本次办理结果。',true)),2200);
+}
+function resetAdmin(){
+  $('fpChecked').checked=false;$('fpChecked').onchange();verified='';$('addSource').checked=false;shown('sourceRow',false);$('sourceIp').value='';
+  shown('admin',false);$('script').value='';shown('adminResult',false);$('issuedLine').value='';
+}
+function networkNote(r){
+  const tip=r.via==='TUN'?'检测到虚拟网卡。若 SSH 失败，可保留 TUN，仅排除目标服务器 IP 后重测。':
+    r.via==='UNKNOWN'?'未确认网卡，请核对路由。':'';
+  return '网卡 '+r.via+' · 网页出口 '+(r.ip==='-'?'未取得':r.ip)+'。'+tip+'网页出口仅供参考，SSH 来源以服务器记录为准。';
+}
 async function action(act,button){
+  if(act==='chooseProject'){
+    const r=await rpc(act);
+    if(r.cancelled){info('已取消，没有更改任务或授权。');return;}
+    $('projectPath').value=r.path;shown('projectHint');info('已选好路径。请回到新建任务打开同一目录。');return;
+  }
   if(act?.startsWith('control'))return controlAction(act,button);
   if(['saveQuota','undoQuota','saveWeights','resetWeights'].includes(act)){
     const q=meter.quota;
@@ -411,13 +437,56 @@ async function action(act,button){
     usage(r.usage);info(act==='inherit'?'已改用上级授权，发送「顾问状态」即可核对。':'已授权。回到这个项目的 DS 任务即可使用。');return;
   }
   if(act==='revoke'){const r=await rpc(act,{key:button.dataset.key});usage(r.usage);info('已撤销，后续咨询将停下。');return;}
-  if(act==='makeInvite'){
-    const r=await rpc(act,{host:$('host').value,port:$('port').value});
-    $('inviteOut').value=r.invite;shown('invitation');return;
+  if(act==='adminCheck'){
+    const site=adminSite;
+    if(!site?.address)throw Error('请先载入管理端。');
+    set('laneInfo','正在核对隧道、主机指纹和 sudo，不会创建账号。');
+    const r=await rpc(act,{host:site.address,port:site.port,transport:site.transport});
+    if(site===adminSite)set('laneInfo',r.message);
+    return;
   }
-  if(act==='provision'){
-    const r=await rpc(act,{publicKey:$('pubIn').value});
-    set('adminInfo',r.user+'　'+r.keyFingerprint);$('script').value=r.script;shown('admin');return;
+  if(act==='adminProfile'){
+    adminSite=await rpc(act);
+    if(!adminSite.address)throw Error('本机未配置管理员，请先运行管理端配置脚本。普通新机无需配置。');
+    set('lane',adminSite.transport==='iap'?'Google IAP':'公网直连');
+    set('laneInfo',(adminSite.vm||adminSite.address)+' · 已载入，尚未检测。'+(adminSite.transport==='iap'?'IAP 失败时停止，不走公网。':'主控出口需已在白名单内。'));
+    shown('adminCheck');
+    $('host').value=adminSite.address;$('port').value=adminSite.port;resetAdmin();shown('invitation',false);act='makeInvite';
+  }
+  if(act==='adminStatus'){resultAdmin(await rpc(act));return;}
+  if(act==='adminStart'){
+    if(!$('fpChecked').checked||!verified||!adminSite?.address)throw Error('请先载入管理端并核对申请。');
+    const ip=$('addSource').checked?$('sourceIp').value.trim():'';
+    if($('addSource').checked&&!ip)throw Error('请核对并输入 SSH 出口 IPv4。');
+    resultAdmin(await rpc(act,{publicKey:$('pubIn').value,host:$('host').value,port:$('port').value,fp:verified,ip,transport:adminSite.transport}));return;
+  }
+  if(act==='newRequest'){
+    const before=pairState;shown('requestBox',false);$('requestOut').value='';
+    const r=await rpc(act);
+    if(before!==pairState||r.line!==['CINDY-REQUEST',before.address,before.port,r.via,r.ip,before.publicKey].join(' '))throw Error('申请已变化，请刷新重试。');
+    $('requestOut').value=r.line;set('networkHint',networkNote(r));shown('requestBox');return;
+  }
+  if(act==='reuseHost'){
+    if(!pairState.ready)throw Error('请先核对本机配对。');
+    $('host').value=pairState.address;$('port').value=pairState.port;resetAdmin();shown('invitation',false);act='makeInvite';
+  }
+  if(act==='makeInvite'||act==='provision'){
+    const host=$('host').value,port=$('port').value,publicKey=$('pubIn').value;
+    if(act==='provision')resetAdmin();
+    const r=await rpc(act,act==='makeInvite'?{host,port}:{publicKey,host,port});
+    if(host!==$('host').value||port!==$('port').value)return;
+    if(act==='makeInvite'){$('inviteOut').value=r.invite;shown('invitation');return;}
+    if(publicKey!==$('pubIn').value)return;
+    set('adminInfo',r.user+'　'+r.keyFingerprint);$('script').value=r.script;shown('adminRequest',!!r.address);
+    if(r.address){
+      set('adminNetwork',r.address+' · '+r.port+'。'+networkNote(r));
+    }
+    $('script').closest('details').open=!adminSite;
+    verified=r.keyFingerprint;
+    shown('directAdmin',adminSite?.address===host&&String(adminSite.port)===port);
+    shown('cloudChoice',!!adminSite?.cloud);
+    if(r.ip&&r.ip!=='-'&&['WLAN','LAN'].includes(r.via))$('sourceIp').value=r.ip;
+    shown('admin');return;
   }
   if(act==='inspectInvite'){
     const invite=$('inviteLine').value.trim();const r=await rpc(act,{invite});if(invite!==$('inviteLine').value.trim())return;
@@ -454,6 +523,6 @@ $('ccRole').onchange=chooseRole;
 $('account').onchange=()=>{clearChoice();$('pick').disabled=!checked||!$('account').value;};
 $('model').onchange=clearChoice;
 $('includeSubdirs').onchange=clearChoice;
-$('host').oninput=$('port').oninput=()=>shown('invitation',false);
-$('pubIn').oninput=()=>{shown('admin',false);$('script').value='';};
+$('host').oninput=$('port').oninput=()=>{shown('invitation',false);$('inviteOut').value='';resetAdmin();};
+$('pubIn').oninput=resetAdmin;
 refresh().catch(e=>{badge('ready','未连接',false);info(e.message,true);});

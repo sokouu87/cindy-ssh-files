@@ -48,7 +48,9 @@ async function snapshot(){
   return {version,supported,accounts:[...accounts.values()].map(x=>({id:x.id,name:x.name})),current,
     irvine,ssh,personal:db.personal,usage:db.summary()};
 }
+const admin=require('./admin.cjs').manager();
 async function handle(method,p){
+  if(['adminProfile','adminCheck','adminStatus','adminStart'].includes(method))return admin(method,p);
   if(method==='status')return {supported,models:MODELS,version,personal:db.personal};
   if(method==='accountStatus'){
     const key=await apiKey(p.accountDir);const id=remember(key,p.accountDir);
@@ -114,12 +116,14 @@ async function handle(method,p){
     if(!/^[a-f0-9]{64}$/.test(p.key))throw new Notice('无效授权。');
     await db.revoke(p.key);return {usage:db.summary()};
   }
+  if(method==='newRequest')return require('./enroll.cjs').request(await guide('view',{}));
+  if(method==='provision')return require('./enroll.cjs').inspect(p.publicKey,p.host,p.port);
   if(method==='makeInvite'){
     const value=pairing.invitation('CINDY-INVITE '+String(p.host||'').trim()+' '+p.port);
     return {invite:'CINDY-INVITE '+value.address+' '+value.port};
   }
   if(method==='sshView')return guide('view',{recheck:p.recheck===true});
-  if(['inspectInvite','inspectReply','provision','pair','finish','node-install'].includes(method))return guide(method,p);
+  if(['inspectInvite','inspectReply','pair','finish','node-install'].includes(method))return guide(method,p);
   throw new Notice('未支持此面板操作。');
 }
 readline.createInterface({input:process.stdin,crlfDelay:Infinity}).on('line',async line=>{

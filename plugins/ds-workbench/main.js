@@ -20,16 +20,21 @@ cindy.onHostMessage(msg=>{if(msg.type==='harnesses-refresh-requested')requestRef
 requestRefresh();
 if(typeof BroadcastChannel==='function'){
   const channel=new BroadcastChannel('ds-workbench-v2');
-  const allowed=new Set(['view','control','report','quota','importReport','dsCheck','check','pick','grant','revoke','makeInvite','sshView','inspectInvite','inspectReply','provision','pair','finish','node-install']);
+  const allowed=new Set(['view','control','report','quota','importReport','dsCheck','check','pick','chooseProject','grant','revoke','makeInvite','newRequest','adminProfile','adminCheck','adminStatus','adminStart','sshView','inspectInvite','inspectReply','provision','pair','finish','node-install']);
   const seen=new Map();
   async function run(method,params){
+    if(method==='chooseProject'){
+      const result=await cindy.pick({mode:'directory',title:'选择本机项目，稍后在 Cindy 新建任务时打开同一文件夹'});
+      if(!result?.ok)return /BUSY|RATE_LIMITED/.test(String(result?.code||result?.error?.code||''))?{notice:'目录选择窗口正忙，请稍后重试。'}:{cancelled:true};
+      return typeof result.path==='string'&&result.path?{path:result.path}:{notice:'请在 Windows 电脑上选择文件夹。'};
+    }
     if(method==='pick'){
       const chosen=await cindy.pick({mode:'directory',title:'选择允许咨询 Claude 的项目，核对后再授权'});
       if(!chosen?.ok)return /BUSY|RATE_LIMITED/.test(String(chosen?.code||chosen?.error?.code||''))?{notice:'选择器正忙，请稍后重试。'}:{cancelled:true};
       if(typeof chosen.path!=='string')return {notice:'未获取项目路径，请用 Windows 桌面版。'};
       method='picked';params={path:chosen.path,account:params?.account};
     }
-    const response=await cindy.node.request({method,params,timeoutMs:method==='check'?75000:30000});
+    const response=await cindy.node.request({method,params,timeoutMs:['adminCheck','check'].includes(method)?75000:30000});
     if(!response?.result||response.ok===false)throw Error('worker');
     if(method==='view')requestRefresh();
     return response.result;

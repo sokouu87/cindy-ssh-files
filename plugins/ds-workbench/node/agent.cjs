@@ -61,7 +61,10 @@ async function handle(x){
     if(['session/new','session/load','session/resume'].includes(method)){
       if(phase!=='ready'||!acceptsLocalOwner(p,{opening:true}))return fail('请新建本人本机项目任务。');
       phase='opening';
-      const project=folderId(p.cwd),key=await apiKey(accountDir);
+      let project;
+      try{project=folderId(p.cwd);}
+      catch{throw new Notice('请点「返回编辑」→ 选择可打开的本机项目文件夹。找不到路径？打开「DS 智能协作 → 工作台 → 选择项目文件夹」，复制路径后回到 Cindy 选择该目录。');}
+      const key=await apiKey(accountDir);
       if(!key){phase='ready';return fail('请在「DS 智能协作」供应商设置添加 DeepSeek API Key，或配置当前用户的 DEEPSEEK_API_KEY。',-32000);}
       if(phase!=='opening')return fail('任务已经关闭。');
       const account=hash(key),db=personalState(),historyDb=accountDir?state(path.join(accountDir,'ds-history')):db;

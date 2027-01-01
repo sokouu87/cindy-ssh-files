@@ -18,7 +18,14 @@
 <section id="desk">
   <article class="hero">
     <div class="spread"><span class="eyebrow">本机助手</span><span class="badge" id="ready">检测中</span></div>
-    <h2>处理文件和代码</h2>
+    <h2>第一步 · 选好本机项目文件夹</h2>
+    <p>先在 Cindy「新建任务」选择项目文件夹。没有项目？在桌面新建一个空文件夹即可。</p>
+    <div class="row"><button class="primary" data-action="chooseProject">选择项目文件夹</button><button data-tab="grant">项目授权</button></div>
+    <p class="small">这里可以查找和复制路径，不会自动切换任务或授予访问权限。</p>
+    <div id="projectHint" hidden><label for="projectPath">在新建任务中选择这个文件夹</label>
+    <input id="projectPath" readonly><button data-copy="projectPath">复制路径</button>
+    <p>回到 Cindy → 新建任务 → 选择项目。把路径粘贴到文件夹窗口的地址栏，回车并确认。选好模型后发「当前项目」核对。</p></div>
+    <details><summary>看到“创建任务失败”或分支提示？</summary><p>点「返回编辑」，确认选中了仍可打开的本机文件夹。仍然失败时，换空文件夹测试。只有原项目失败时先检查 Git 状态，不要直接丢弃改动。</p></details>
     <p>打开项目，选择「DS 智能协作 · Flash」或 Pro。文件、PowerShell 和 Cindy 工具在这台电脑执行，电脑和手机可接着用。</p>
     <div class="row"><button class="primary" data-action="dsCheck">检查 DS 连接</button><button data-action="settings">管理 API 账号</button></div>
     <p class="small" id="dsText">推理经过 DeepSeek API。文件操作、PowerShell 和本轮授权的工具在本机运行。</p>
@@ -52,6 +59,10 @@
       <div id="replyFields" hidden>
        <label for="publicLine">把这一行公钥交给自己的管理端</label><textarea readonly id="publicLine" rows="3"></textarea>
        <button data-copy="publicLine">复制公钥</button><p id="pubFp" class="mono"></p>
+       <p class="small">可选检测会读取去服务器的网卡类型，访问 ip.3322.net 查询网页出口。查询网站能看到出口 IP，收不到公钥。也可以只复制公钥。</p>
+       <button data-action="newRequest">检测网络并生成申请</button>
+       <div id="requestBox" hidden><p id="networkHint"></p><label for="requestOut">核对后交给管理员</label>
+       <textarea id="requestOut" rows="4" readonly></textarea><button data-copy="requestOut">复制接入申请</button></div>
        <label for="receipt">服务器回执</label><input id="receipt" autocomplete="off" spellcheck="false" placeholder="CINDY-OK cindy-… …" maxlength="512">
        <p class="small">这里只接受公钥回执。口令和 Claude 登录码只在官方窗口输入。</p><button data-action="inspectReply">核对主机指纹</button>
       </div>
@@ -66,19 +77,37 @@
     <details><summary>原来已经装过个人 SSH 插件</summary><p>同一个 Windows 用户可沿用原密钥和已核对的主机记录。首次使用请完成一次登录和纯文字检查。无需重新开户或安装文件桥。一个 Windows 用户沿用一个个人 SSH 配置。</p><p>仅在点击后打开 Windows 交互窗口。创建的私钥留在这台电脑。若需要启动密钥代理，Windows 会另行询问。关闭窗口后可重新检测并继续。</p></details>
   </div>
   <div id="invite" hidden>
+    <article><div class="spread"><h2>主控连接</h2><span id="lane" class="mono">未载入</span></div>
+      <p id="laneInfo" role="status">主控可通过 Google IAP 管理服务器。新电脑仍用个人 SSH。</p>
+      <button class="primary" data-action="adminProfile">载入管理端并生成邀请</button>
+      <button id="adminCheck" data-action="adminCheck" hidden>检测管理通道</button></article>
     <article><h2>1　创建地址邀请</h2><p>给本人的另一台电脑使用。邀请只包含服务器地址与端口，实际开通要核对新机公钥。</p>
       <div class="inputs"><label>SSH 地址<input id="host" type="text" autocomplete="off" placeholder="服务器 IP 或域名" maxlength="253"></label>
       <label>端口<input id="port" type="number" min="1" max="65535" value="22"></label></div>
+      <button id="reuseHost" data-action="reuseHost" hidden>用已配对服务器生成邀请</button>
       <button data-action="makeInvite">生成邀请</button>
       <div id="invitation" hidden><label for="inviteOut">在新电脑的接入页粘贴</label><input readonly id="inviteOut"><button data-copy="inviteOut">复制邀请</button></div>
     </article>
-    <article><h2>2　核对新机公钥</h2>
-      <p>输入新机向导生成的整行公钥，查看指纹和管理员脚本。脚本需要在你管理的 Debian 或 Ubuntu 主机上确认后运行。</p>
-      <label for="pubIn">新电脑公钥</label><textarea id="pubIn" rows="3" placeholder="ssh-ed25519 … cindy-…" spellcheck="false" autocomplete="off" maxlength="512"></textarea>
-      <button data-action="provision">生成并预览管理脚本</button>
-      <div id="admin" hidden><p id="adminInfo" class="mono"></p><p class="warn">脚本会创建有 SSH 权限的独立普通用户，配置该机公钥并安装依赖。需在你自己的管理终端核对指纹，输入 YES 后才开通。插件不会自动执行。</p>
+    <article><h2>2　核对接入申请</h2>
+      <p>粘贴新机生成的申请，自动比对上面的服务器和端口。旧版公钥仍可生成手动脚本。</p>
+      <label for="pubIn">接入申请或新电脑公钥</label><textarea id="pubIn" rows="3" placeholder="ssh-ed25519 … cindy-…" spellcheck="false" autocomplete="off" maxlength="512"></textarea>
+      <button data-action="provision">核对并生成开户资料</button>
+      <div id="admin" hidden><p id="adminInfo" class="mono"></p>
+        <div id="adminRequest" hidden><p id="adminNetwork"></p>
+        </div>
+        <div id="directAdmin" hidden>
+          <div id="cloudChoice" hidden><label><input type="checkbox" id="addSource"> 同时添加 GCP 单个来源</label>
+          <div id="sourceRow" hidden><label>确认实际 SSH 出口 IPv4<input id="sourceIp" maxlength="15" autocomplete="off"></label>
+          <p>网页出口可能与 SSH 不同。请独立核对，已有访问权限时无需添加。</p></div></div>
+          <label><input type="checkbox" id="fpChecked"> 已与新机单独核对公钥指纹</label>
+          <button class="primary" disabled data-action="adminStart" id="adminStart">一键办理</button>
+        </div><details><summary>手动办理 · Netcatty</summary><p class="warn">脚本会创建有 SSH 权限的独立普通用户，配置该机公钥并安装依赖。需在你自己的管理终端核对指纹，输入 YES 后才开通。此处仅复制脚本。</p>
         <textarea id="script" rows="8" readonly spellcheck="false"></textarea><button data-copy="script">复制管理脚本</button>
-        <p>把终端显示的 CINDY-OK 行发回新机，并单独核对主机指纹。用你本人同一个 Claude 订阅登录。</p></div>
+        <p>把终端显示的 CINDY-OK 行发回新机，并单独核对主机指纹。由新机本人登录 Claude。</p></details></div>
+      <button data-action="adminStatus">查看本次办理结果</button>
+      <div id="adminResult" hidden><p id="adminProgress"></p><div id="issued" hidden>
+      <label for="issuedLine">只发给对应的新机</label><textarea readonly id="issuedLine" rows="3"></textarea>
+      <button data-copy="issuedLine">复制回执</button><p id="issuedPin" class="mono"></p></div></div>
     </article>
   </div>
 </section>
