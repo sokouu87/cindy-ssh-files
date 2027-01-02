@@ -35,6 +35,11 @@ node/desktop.cjs
 node/guide.cjs
 node/admin.cjs
 node/notes.cjs
+node/issue.cjs
+node/issue-client.cjs
+node/issue-window.cjs
+node/issue-window.cs
+node/issue-worker.cjs
 node/enroll.cjs
 node/iap.cjs
 node/pairing.cjs

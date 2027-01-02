@@ -1,5 +1,6 @@
 'use strict';
 const {Notice,MODELS}=require('./common.cjs');
+const {signalFault}=require('./issue.cjs');
 const errorHint=code=>({400:'发给 DeepSeek 的内容太长或格式不对，请缩短一些再试。',401:'DeepSeek 密钥不对。请到 Cindy 设置的「模型供应商」里检查账号。',402:'DeepSeek 余额不够了。',403:'这个 DeepSeek 账号不能用这项功能。',429:'用得太频繁，DeepSeek 暂时不接，请过一会儿再试。'}[code]||'DeepSeek 暂时没有回应，请过一会儿再试。');
 async function models(key,request=fetch){
   if(!key)throw new Notice('还没有添加 DeepSeek 账号。');
@@ -39,6 +40,7 @@ function retryDelay(res,attempt){
 async function chat({key,model,messages,tools,signal,onText,onReceipt,request=fetch,beforeRetry}){
   if(!MODELS.some(m=>m.id===model))throw new Notice('没有这个 DeepSeek 模型。');
   const timer=new AbortController(),abort=AbortSignal.any([signal,timer.signal]);
+  const started=Date.now();
   let idle;
   const reset=()=>{clearTimeout(idle);idle=setTimeout(()=>timer.abort(),180000);idle.unref?.();};
   const body={model,messages,stream:true,stream_options:{include_usage:true},thinking:{type:'disabled'},max_tokens:8192};
@@ -50,7 +52,7 @@ async function chat({key,model,messages,tools,signal,onText,onReceipt,request=fe
       abort.throwIfAborted();reset();
       let res;
       try{res=await request('https://api.deepseek.com/chat/completions',options);}
-      catch{throw new Notice('连不上 DeepSeek。请检查网络再试。');}
+      catch{throw Object.assign(new Notice('连不上 DeepSeek。请检查网络再试。'),{issue:'DS_CONNECTION'});}
       // Only retry a rejected HTTP request. An accepted stream never replays,
       // even on a broken connection or a partial tool call.
       if(res.ok)return await readReply(res,abort,onText,onReceipt,reset);
@@ -62,14 +64,20 @@ async function chat({key,model,messages,tools,signal,onText,onReceipt,request=fe
         continue;
       }
       const err=new Notice(errorHint(res.status));
+      if(res.status>=500)err.issue='DS_UNAVAILABLE';
       if([400,401,402,403,413,422,429].includes(res.status))err.rejected=true;
       if([400,413,422].includes(res.status)&&messages.some(m=>m.role==='user'&&Array.isArray(m.content)))err.imageRejected=true;
       throw err;
     }
   }catch(e){
     signal.throwIfAborted();
-    if(timer.signal.aborted)throw new Notice('DeepSeek 很久没有回应，已经停下，没有自动重发。');
+    if(timer.signal.aborted){
+      signalFault('DS_TIMEOUT',started,signal);
+      throw new Notice('DeepSeek 很久没有回应，已经停下，没有自动重发。');
+    }
+    if(e?.issue)signalFault(e.issue,started,signal);
     if(e instanceof Notice)throw e;
+    signalFault('DS_INTERRUPTED',started,signal);
     throw new Notice('DeepSeek 说到一半断了，没说完的操作没有执行。');
   }finally{clearTimeout(idle);}
 }
@@ -108,9 +116,11 @@ async function readReply(res,abort,onText,onReceipt,reset){
     }
     if(c.finish_reason)finish=c.finish_reason;
   }
+  if(!finish)throw Object.assign(new Notice('DeepSeek 的回答不完整，已经停下，没有自动重发。'),{issue:text.trim()||calls.size?'DS_INTERRUPTED':'DS_EMPTY'});
   if(!['stop','tool_calls'].includes(finish))throw new Notice(finish==='length'?'DeepSeek 这次的回答太长被截断了，没写完的操作没有执行。':'DeepSeek 的回答不完整，已经停下，没有自动重发。');
   const list=[...calls.values()];
-  if(list.some(x=>!x.id||!x.function.name)||new Set(list.map(x=>x.id)).size!==list.length||(!list.length&&!text.trim()))throw new Notice('DeepSeek 没有把内容回答完整。');
+  if(!list.length&&!text.trim())throw Object.assign(new Notice('DeepSeek 没有把内容回答完整。'),{issue:'DS_EMPTY'});
+  if(list.some(x=>!x.id||!x.function.name)||new Set(list.map(x=>x.id)).size!==list.length)throw new Notice('DeepSeek 没有把内容回答完整。');
   return {message:{role:'assistant',content:text||null,...(list.length?{tool_calls:list}:{})},calls:list,usage,receiptId,...(trailerLost?{trailerLost:true}:{})};
 }
 module.exports={models,chat,events};

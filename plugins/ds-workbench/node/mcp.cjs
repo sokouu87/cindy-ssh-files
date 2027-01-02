@@ -1,5 +1,6 @@
 'use strict';
 const {randomUUID}=require('node:crypto');
+const {tag,tagOf}=require('./issue.cjs');
 const {Notice,visibleMaterial,clip,sensitive,sensitiveReason,contactOnly,redactContacts}=require('./common.cjs');
 
 // 当前引擎只接受本人发起的任务，不支持 Orca 的派发与自动回传。
@@ -31,15 +32,24 @@ function connect(server,request=fetch){
     if(ready||session){headers.set('MCP-Protocol-Version',version);if(session)headers.set('Mcp-Session-Id',session);}
     const payload={jsonrpc:'2.0',method,params,...(notification?{}:{id})};
     const response=await request(url,{method:'POST',headers,signal:AbortSignal.any([signal,AbortSignal.timeout(method==='tools/call'?180000:15000)]),redirect:'error',body:JSON.stringify(payload)});
-    if(!response.ok){await response.body?.cancel().catch(()=>{});throw new Notice('连不上 Cindy 的工具，请检查这个任务的权限。');}
+    const unavailable=method==='tools/call'?'TOOL_FAILED':'TOOLS_EMPTY';
+    if(!response.ok){
+      await response.body?.cancel().catch(()=>{});
+      const e=new Notice('连不上 Cindy 的工具，请检查这个任务的权限。');
+      throw response.status>=500?tag(e,unavailable):e;
+    }
     if(method==='initialize'){session=response.headers.get('Mcp-Session-Id');if(session)quiet.push(session);}
     if(notification){await response.body?.cancel();return;}
-    if(!response.body)throw new Notice('工具没有返回内容。');
+    if(!response.body)throw tag(new Notice('工具没有返回内容。'),unavailable);
     const stream=response.headers.get('Content-Type')?.includes('text/event-stream');
     const decoder=new TextDecoder();let pending='',size=0;
     const check=msg=>{
       if(msg?.id!==id)return;
-      if(msg.error||!msg.result)throw new Notice('Cindy 的工具拒绝了，或者出错了。');
+      if(msg.error||!msg.result){
+        const e=new Notice('Cindy 的工具拒绝了，或者出错了。');
+        if(msg.error?.code===-32601)throw tag(e,'TOOL_MISSING');
+        throw msg.error?.code===-32603?tag(e,unavailable):e;
+      }
       return msg.result;
     };
     for await(const chunk of response.body){
@@ -57,19 +67,20 @@ function connect(server,request=fetch){
       }
     }
     if(!stream){const result=check(JSON.parse(pending+decoder.decode()));if(result)return result;}
-    throw new Notice('工具返回的内容不完整。');
+    throw tag(new Notice('工具返回的内容不完整。'),unavailable);
   }
   async function list(signal){
     if(!ready){
       const cap=await rpc('initialize',{protocolVersion:version,capabilities:{},clientInfo:{name:'ds-workbench',version:require('../ghost.json').version}},signal);
-      if(!cap.protocolVersion||!cap.capabilities?.tools)throw new Notice('这个连接没有能用的工具。');
+      if(!cap.protocolVersion||!cap.capabilities?.tools)throw tag(new Notice('这个连接没有能用的工具。'),'TOOLS_EMPTY');
       version=cap.protocolVersion;
       await rpc('notifications/initialized',{},signal,true);
       ready=true;
     }
-    const tools=[];let cursor;
+    const tools=[];let cursor,advertised=false;
     for(let i=0;i<12;i++){
       const page=await rpc('tools/list',cursor?{cursor}:{},signal);
+      if(page.tools?.length)advertised=true;
       for(const t of page.tools||[]){
         if(!t?.name||typeof t.name!=='string'||t.name.length>180||delegation.test(t.name))continue;
         const info={name:t.name,description:clip(t.description||'',800),inputSchema:t.inputSchema||{type:'object'}};
@@ -77,7 +88,7 @@ function connect(server,request=fetch){
       }
       cursor=page.nextCursor;if(!cursor)break;
     }
-    return tools;
+    return advertised?tools:tag(tools,'TOOLS_EMPTY');
   }
   async function invoke(name,args,signal,secrets=[],skipContacts=false){
     checkTool(name,args);
@@ -161,8 +172,13 @@ function bridge(servers,request){
   const known=new Map();
   let loaded=false,failures=0;
   async function discover(find,signal){
+    let empty=false;
     if(!loaded){
       const all=await Promise.allSettled(links.map(l=>l.list(signal)));
+      // A filter with no matches, policy-filtered tools, and explicit refusals
+      // are distinct from a failed handshake or a genuinely empty catalog.
+      empty=all.length>0&&all.every(a=>a.status==='fulfilled'?!!tagOf(a.value):
+        !!tagOf(a.reason)||a.reason?.name==='TimeoutError'||a.reason instanceof TypeError);
       signal.throwIfAborted();failures=0;
       for(let i=0;i<all.length;i++){
         const a=all[i];if(a.status!=='fulfilled'){failures++;continue;}
@@ -176,7 +192,8 @@ function bridge(servers,request){
     const query=String(find||'').toLowerCase();
     const matches=[...known.values()].filter(t=>!query||[t.name,t.description,t.link.server,t.id].some(x=>String(x).toLowerCase().includes(query)));
     const items=matches.slice(0,40).map(({id,name,description,link,inputSchema})=>({id,name,server:link.server,description,...(matches.length<=4||query===id?{inputSchema}:{})}));
-    return {ok:true,text:JSON.stringify({count:matches.length,unavailable:failures,items,note:'用 lookup_tools 输入精确编号查看参数结构。'})};
+    const result={ok:true,text:JSON.stringify({count:matches.length,unavailable:failures,items,note:'用 lookup_tools 输入精确编号查看参数结构。'})};
+    return empty?tag(result,'TOOLS_EMPTY'):result;
   }
   return {available:links.length>0,discover,get:id=>known.get(id)};
 }

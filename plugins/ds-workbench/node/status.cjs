@@ -10,14 +10,15 @@ const {createSSH,routeFrom}=require('./ssh-route.cjs');
 const pairing=require('./pairing.cjs');
 const guide=require('./guide.cjs').createGuide();
 const db=personalState();
+const issues=require('./issue-worker.cjs').start();
 const {filter}=require('./control.cjs');
 const control=require('./managed.cjs').manager(db);
 const permitted=async route=>filter(await catalog(route),(await db.management.current())?.policy);
 if(control.host.configured())control.host.start().then(()=>control.host.restore()&&control.host.network(true)).catch(()=>{});
-const pulse=setInterval(()=>control.tick().catch(()=>{}),10000);
+const pulse=setInterval(()=>{issues.check();control.tick().catch(()=>{});},10000);
 pulse.unref();
 control.tick().catch(()=>{});
-process.stdin.once('end',()=>{clearInterval(pulse);control.host.stop();});
+process.stdin.once('end',()=>{clearInterval(pulse);issues.close();control.host.stop();});
 const accounts=new Map(),selections=new Map();
 const supported=process.platform==='win32'&&process.arch==='x64';
 let busyLogin=false;
@@ -50,6 +51,8 @@ async function snapshot(){
 }
 const admin=require('./admin.cjs').manager();
 async function handle(method,p){
+  if(method==='reportIssue')return issues.manual(p);
+  if(method==='issueOnline'){issues.online();return {ok:true};}
   if(['adminProfile','adminCheck','adminStatus','adminStart','adminDevices','adminNote'].includes(method))return admin(method,p);
   if(method==='status')return {supported,models:MODELS,version,personal:db.personal};
   if(method==='accountStatus'){

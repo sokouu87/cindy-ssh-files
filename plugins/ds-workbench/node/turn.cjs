@@ -6,6 +6,7 @@ const {intent,continuationBody,advisorQuestion,literatureTask,researchSubject,co
 const {definitions,batchInput,rememberWrite,externalRead,citation,describe,local,writeStamp,unchangedAfterApproval,PathIssue,referenceArgs,previewReferences,fileAction,sameProjectFile,bibliography,referenceDois}=require('./local.cjs');
 const {chat}=require('./deepseek.cjs');
 const ccTask=require('./cc-task.cjs');
+const {observeTurn,toolResult,resetRoute}=require('./issue.cjs');
 const {hasLocalSource}=require('./cc-session.cjs');
 const brief=/^(?:# (?:Memory Index|Maker Memory)\b|Durable memory lives in |Cindy Orca teams have |In Cindy, finish your turn |插件召回规则：|Full access is enabled\.|<cindy-(?:skills|extra-(?:reference|writable)-directories|directory-grants-update|library-native-read)>|\[Context restored after compaction:)/;
 const embedded=/<\/?(?:cindy[-_:]|skill(?=[\s/>])|context(?=[\s/>])|thread_context\b|prior_task_context\b|ghost-roster\b|system-reminder\b)|\[(?:\/?Plugin context|Session links note|UI_ACTION_TRIGGER|Referenced (?:conversation|message))\]|(?:cindy(?:-media)?|library|file|xdt-image):\/\/|SESSION_REFERENCE_DATA_V1/i;
@@ -775,7 +776,7 @@ function stalled(response,messages,recent){
 }
 async function turn(session,params,io,deps={}){
   const progress={totals:{inputTokens:0,outputTokens:0,totalTokens:0},done:0,failed:0,writes:0,added:0,commands:0,files:new Set()};
-  try{return await execute(session,params,io,deps,progress);}
+  try{return await observeTurn(progress,io,()=>execute(session,params,io,deps,progress));}
   catch(error){
     const err=error instanceof Error?error:new Notice('这次没有做完。');
     if(progress.totals.totalTokens)err.usage=progress.totals;
@@ -1112,6 +1113,7 @@ async function execute(session,params,io,deps,progress){
         const note=selected+leadIn+statusError(err)+' 接下来由 DeepSeek 来做，不会再问 Claude。';
         speak(note+'\n\n');
         progress.ccRev=approved.rev;progress.takeover=true;progress.subscription=false;
+        resetRoute();
         return execute(session,params,io,{...deps,takeover:true},progress);
       }
       throw err;
@@ -1489,6 +1491,7 @@ async function execute(session,params,io,deps,progress){
           if(action&&name!=='lookup_papers'){progress.pending=true;progress.actionKey=actionKey;}
           result=await (deps.local||local)(name,args,{project,signal,bridge,secrets,skipContacts:allowSkip,papers,request:deps.crossref,source,references,outputReceipt,
             checkBatch:()=>{if(epochAtStart!==session.permissions||!db.personal||session.mode==='plan')throw new Notice('审批已经失效。');}});
+          toolResult(name,args,result,null,true);
           if(action){progress.accept?.(actionKey,result,name,args);progress.pending=false;}
           if(name==='terminal'){
             progress.commands++;
@@ -1526,6 +1529,7 @@ async function execute(session,params,io,deps,progress){
           }
         }
       }catch(err){
+        if(!blocked&&!progress.refused)toolResult(name,args,null,err,true);
         const note=statusError(err);
         if(tc)notify(tc.toolCallId,'failed',note);
         const pathIssue=err instanceof PathIssue;

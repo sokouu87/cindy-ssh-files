@@ -2,6 +2,7 @@
 const fs=require('node:fs'),path=require('node:path');
 const {spawn}=require('node:child_process');
 const {checkTool}=require('./mcp.cjs');
+const {tag,tagOf}=require('./issue.cjs');
 const {Notice,hiddenValue,visibleMaterial,winPS,windowsEnv,clip,privatePath,sensitive,sensitiveReason,toolReason,contactOnly,contacts,hash,folderId,atomic}=require('./common.cjs');
 // Decide before starting a command. Use a regular, canonical installation,
 // never PATH or the project. A failure cannot switch shells and replay work.
@@ -980,7 +981,8 @@ async function runPowerShell(project,command,seconds,signal,secrets){
       const label=timeoutHit?'命令已超时':signal.aborted?'命令已取消':
         fatal?terminal.label+' 进程异常结束'+(code==null?'':'（0x'+(code>>>0).toString(16).toUpperCase()+'）'):
         /\bStart-Process\b/i.test(command)&&!checks.length?'PowerShell exit '+code+'（仅外层，子进程须核对 ExitCode）':'exit '+code;
-      resolve({ok:code===0&&!unconfirmed,exit:code,unconfirmed,text:label+'\n'+data+(lost?'\n（达到 500 KiB 采集上限）':'')});
+      const receipt={ok:code===0&&!unconfirmed,exit:code,unconfirmed,text:label+'\n'+data+(lost?'\n（达到 500 KiB 采集上限）':'')};
+      resolve(unconfirmed?tag(receipt,timeoutHit?'TOOL_TIMEOUT':'TOOL_FAILED'):receipt);
     });
   });
 }
@@ -1008,6 +1010,7 @@ function describe(name,args,bridge){
   const desc={list_files:['List','search'],read_file:['Read','read'],search_text:['Search','search'],write_file:['Write','edit'],terminal:['PowerShell','execute'],lookup_tools:['查找 Cindy 工具','search'],ask_adviser:['请 Claude 出主意','think']};
   if(name==='call_tool'){
     const tool=bridge.get(args.id);
+    if(!tool&&bridge.available&&/^t\d+$/.test(args.id))throw tag(new Notice('先查找并选择有效工具及参数。'),'TOOL_MISSING');
     if(!tool||!args.arguments||Array.isArray(args.arguments)||typeof args.arguments!=='object')throw new Notice('先查找并选择有效工具及参数。');
     checkTool(tool.name,args.arguments);
     return {title:tool.name,kind:({Bash:'execute',Read:'read',Write:'edit',Edit:'edit'})[tool.name]||'other',rawInput:args.arguments};
@@ -1408,7 +1411,7 @@ async function local(name,args,ctx){
         catch(e){
           if(['EPERM','EACCES','EBUSY'].includes(e.code)){
             const unchanged=documentOf(resolveInside(project,args.path)).digest===current.digest;
-            if(unchanged)return {ok:false,executed:false,text:'文件只读、被占用或无写入权限，已核对原文件内容未变，未写入。检查属性和权限后可重试。'};
+            if(unchanged)return tag({ok:false,executed:false,text:'文件只读、被占用或无写入权限，已核对原文件内容未变，未写入。检查属性和权限后可重试。'},e.code);
           }
           throw e;
         }
@@ -1426,7 +1429,7 @@ async function local(name,args,ctx){
     }
     case 'terminal':{
       const result=await runPowerShell(project,allowedText(args.command,1,24000),args.timeout_seconds,signal,secrets);
-      if(result.unconfirmed)throw new Notice(result.text.split('\n',1)[0]+'，执行结果未知。请先核对现场，不会重复执行。');
+      if(result.unconfirmed)throw tag(new Notice(result.text.split('\n',1)[0]+'，执行结果未知。请先核对现场，不会重复执行。'),tagOf(result));
       return result;
     }
     case 'lookup_tools':return bridge.discover(args.find,signal);

@@ -50,6 +50,7 @@ async function handle(x){
   }
   const reply=result=>{if(id!=null)emit({id,result});};
   const fail=(message,code=-32602)=>{if(id!=null)emit({id,error:{code,message}});};
+  const started=Date.now();
   try{
     if(method==='initialize'&&phase==='start'){
       if(remote||process.platform!=='win32')return fail('只能处理你自己这台 Windows 电脑上的任务，不能用在远程或访客工作区。');
@@ -119,9 +120,15 @@ async function handle(x){
     if(active)return fail('上一次还没做完，请稍等。');
     const controller=new AbortController();active=controller;
     const signal=controller.signal;
-    const send=data=>{if(!signal.aborted&&session===s)update(s.id,data);};
+    let visible=false;
+    const send=data=>{
+      if(!signal.aborted&&session===s){
+        if(data.sessionUpdate==='agent_message_chunk'&&data.content?.text?.trim())visible=true;
+        update(s.id,data);
+      }
+    };
     try{
-      const result=await turn(s,p,{send,signal,permission:(tool,active=signal,routine=false)=>permission(s,active,tool,p._meta?.permissionGate,routine)});
+      const result=await turn(s,p,{send,signal,hasReply:()=>visible,permission:(tool,active=signal,routine=false)=>permission(s,active,tool,p._meta?.permissionGate,routine)});
       return reply(signal.aborted?{stopReason:'cancelled'}:result);
     }catch(e){
       const usage=e.usage?{usage:e.usage}:{};
@@ -130,6 +137,10 @@ async function handle(x){
       return reply({stopReason:e.stopReason||'end_turn',...usage});
     }finally{if(active===controller)active=null;}
   }catch(e){
+    if((phase==='opening'||method==='initialize')&&phase!=='closed'&&!remote&&
+      !(e instanceof Notice)&&!['ENOENT','ENOTDIR','ABORT_ERR','EACCES','EPERM','LOGIN_REQUIRED'].includes(e?.code)){
+      require('./issue.cjs').signalFault('HARNESS_UNAVAILABLE',started);
+    }
     if(phase==='opening')phase='ready';
     return fail(statusError(e),-32603);
   }

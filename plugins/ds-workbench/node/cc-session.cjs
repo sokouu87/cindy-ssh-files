@@ -1,5 +1,6 @@
 'use strict';
 const {Notice,sensitive,privatePath}=require('./common.cjs');
+const {tag}=require('./issue.cjs');
 const {isDeepStrictEqual}=require('node:util');
 const webNames=['WebSearch','WebFetch'];
 const limits={research:16,references:24,lead:36,plan:16};
@@ -109,7 +110,10 @@ function session(req,guard){
       {code:'CC_TOOLS_UNAVAILABLE',canUseDS:true});
   }
   const mismatch=()=>{throw new Notice('没法确认用的是不是你指定的 '+req.exact+'，Claude 已经停下。请看看执行记录，未重发。');};
-  const wrong=()=>{throw new Notice('Claude 那边的连接没有通过检查，这次已经停下，没有自动重试。');};
+  const wrong=code=>{
+    const error=new Notice('Claude 那边的连接没有通过检查，这次已经停下，没有自动重试。');
+    throw code?tag(error,code):error;
+  };
   // One Web tool_use, one local decision, and at most one terminal result per id.
   // Some older clients omit tool_use_id on the permission request. Bind it only
   // when there is exactly one matching open tool call.
@@ -197,7 +201,8 @@ function session(req,guard){
          (req.exact||/^claude-(?:opus|sonnet|haiku)-\d+(?:-\d+)*$/.test(d.model))){
         toolsUnavailable();
       }
-      if(!Array.isArray(d.tools)||d.tools.some(n=>!names.has(n))||[...names].some(n=>!d.tools.includes(n)))wrong();
+      if(!Array.isArray(d.tools)||[...names].some(n=>!d.tools.includes(n)))wrong(names.size?(d.tools?.length?'TOOL_MISSING':'TOOLS_EMPTY'):undefined);
+      if(d.tools.some(n=>!names.has(n)))wrong();
       initialized=true;
     }
     if(req.exact&&d.type==='assistant'&&!d.parent_tool_use_id&&!d.is_error){
@@ -255,7 +260,7 @@ function session(req,guard){
       case 'tools/list':toolsListed=true;answer={tools:[...table.values()]};break;
       case 'tools/call':{
         worked=true;
-        if(!initialized||!table.has(m.params?.name))wrong();
+        if(!initialized||!table.has(m.params?.name))wrong('TOOL_MISSING');
         if(req.exact&&!confirmed)mismatch();
         const t=await cc.execute(m.params.name,m.params.arguments??{},signal);
         guard();answer={content:[{type:'text',text:t.text}],isError:!t.ok};break;

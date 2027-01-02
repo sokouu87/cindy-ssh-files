@@ -54,6 +54,7 @@ export function runSshOneShot(config,command,options={}){
     if(!marker)child.stdin.end();
     child.stdout.on('data',b=>{
       if(failed)return;
+      options.onData?.();
       if(continuous)timer.refresh();
       stdout+=decoder.write(b);
       if((bytes+=b.length)>maxOutputBytes)return fail(Error('SSH 收到的内容太大，已经停下。'));
@@ -82,7 +83,7 @@ export function runSshOneShot(config,command,options={}){
       if(options.exchange){
         disconnected.abort();
         await pending;
-        if(bodySent&&(!finished||stdout.trim()))failed??=Error('SSH 收到的回执不完整。');
+        if(bodySent&&(!finished||stdout.trim()))failed??=Object.assign(Error('SSH 收到的回执不完整。'),{code:'SSH_INCOMPLETE'});
       }
       clearTimeout(timer);signal?.removeEventListener('abort',stop);
       if(failed){reject(failed);return;}

@@ -4,6 +4,7 @@ const {randomUUID}=require('node:crypto');
 const pairing=require('./pairing.cjs'),link=require('./runtime.cjs');
 const {Notice}=require('./common.cjs');
 const diagnosis=require('./connection-error.cjs');
+const {signalFault,STALL}=require('./issue.cjs');
 const {cli,cliModel,session,usageReported}=require('./cc-session.cjs');
 const options=Object.freeze({sonnet:'medium',opus:'medium',haiku:'low'});
 function routeFrom(home=os.userInfo().homedir){
@@ -72,6 +73,7 @@ function createSSH(site,home=os.userInfo().homedir,override={}){
     return pkg.profile(root,link.alias,randomUUID(),base+'node',base+'claude');
   }
   async function check(signal){
+    const start=Date.now();
     const cfg=await profile(),v=verify();
     const {preflight}=await import('../setup.mjs');
     const run=override.run||(await import('../ssh-once.mjs')).runSshOneShot;
@@ -84,6 +86,8 @@ function createSSH(site,home=os.userInfo().homedir,override={}){
     }catch(e){
       if(e instanceof Notice)throw e;
       if(e?.code==='LOGIN_REQUIRED')throw Object.assign(new Notice('Claude 登录过期了，请到「连接 Claude」重新登录。'),{canUseDS:true});
+      if(Number.isInteger(e?.sshExit))signalFault('SSH-'+e.sshExit,start,signal);
+      else if(e?.name==='AbortError')signalFault('SSH-43',start,signal);
       if([30,31,32,33,39,43,44].includes(e?.sshExit)||e?.name==='AbortError')
         throw Object.assign(new Notice(diagnosis.explain(e)),{canUseDS:true});
       throw new Notice(diagnosis.explain(e));
@@ -100,17 +104,56 @@ function createSSH(site,home=os.userInfo().homedir,override={}){
     signal.throwIfAborted();guard();
     const run=override.run||(await import('../ssh-once.mjs')).runSshOneShot;
     const stream=req.cc&&session(req,guard);
-    const result=await run(cfg,command(verify(),req.model,req.effort,req.cc,req.exact),{signal,
-      body:stream?stream.body:req.text,exchange:stream?.exchange,continuous:!!req.cc?.personal,timeout:stream?1800000:125000,maxOutputBytes:stream?32*1024*1024:512*1024,
-      guard:()=>{verify();guard();},dispatching:()=>progress?.dispatching?.()});
+    const start=Date.now();
+    let timer,paused=false,reported=false,stalled=false;
+    function fault(code){
+      if(!reported){reported=true;signalFault(code,start,signal);}
+    }
+    function reset(){
+      clearTimeout(timer);stalled=false;
+      if(!stream||reported||paused||signal.aborted)return;
+      // A delayed reply can still succeed. Remember the gap only until new
+      // data arrives and never interrupt a task to solicit a report.
+      timer=setTimeout(()=>{stalled=true;},STALL);timer.unref?.();
+    }
+    // Local tools and permission cards can legitimately take several minutes.
+    // Only measure silence while waiting for the remote side, never cancel it.
+    async function exchange(frame,active){
+      paused=true;clearTimeout(timer);
+      try{return await stream.exchange(frame,active);}
+      finally{paused=false;reset();}
+    }
+    let result;
+    try{
+      reset();
+      result=await run(cfg,command(verify(),req.model,req.effort,req.cc,req.exact),{signal,
+        body:stream?stream.body:req.text,exchange:stream?exchange:undefined,onData:reset,continuous:!!req.cc?.personal,timeout:stream?1800000:125000,maxOutputBytes:stream?32*1024*1024:512*1024,
+        guard:()=>{verify();guard();},dispatching:()=>progress?.dispatching?.()});
+    }catch(e){
+      if(e?.code==='CC_TOOLS_UNAVAILABLE')fault(e.code);
+      else if(e?.name==='AbortError')fault(stalled?'STALLED':'SSH-43');
+      else if(e?.code==='SSH_INCOMPLETE')fault(stalled?'STALLED':'STREAM_CLOSED');
+      else if(e instanceof SyntaxError)fault('UNKNOWN');
+      throw e;
+    }finally{clearTimeout(timer);}
+    if(!result.bodySent){
+      if(result.category!=='auth-failed'&&result.category!=='host-key-failed')fault('LINK_DOWN');
+    }else if(result.signal)fault(stalled?'STALLED':'STREAM_CLOSED');
     if(!result.bodySent)return {ok:false,code:'LINK_DOWN'};
     if(result.signal)return {ok:false,code:'UNKNOWN'};
     if(stream?.result?.subtype==='error_max_turns')return {ok:false,code:'MAX_TURNS'};
     const answer=parse(stream?JSON.stringify(stream.result):result.stdout,req.model,stream,req.exact);
+    if(answer.code==='UNKNOWN'){
+      const empty=stream?stream.result?.subtype==='success'&&!stream.result.is_error&&
+        typeof stream.result.result==='string'&&!stream.result.result.trim():!result.stdout?.trim();
+      fault(stalled?'STALLED':empty?'NO_REPLY':'UNKNOWN');
+    }
     if(stream&&answer.ok)answer.web=stream.web;
     if(answer.ok&&stream?.subscription)answer.subscription=stream.subscription;
     if(answer.ok)answer.effort=req.effort;
-    if(result.code!==0&&!['LOGIN_REQUIRED','SUBSCRIPTION_LIMIT','SUBSCRIPTION_PARTIAL'].includes(answer.code))return {ok:false,code:'UNKNOWN'};
+    if(result.code!==0&&!['LOGIN_REQUIRED','SUBSCRIPTION_LIMIT','SUBSCRIPTION_PARTIAL'].includes(answer.code)){
+      fault('STREAM_CLOSED');return {ok:false,code:'UNKNOWN'};
+    }
     return answer;
   }
   return {check,catalog,submit};

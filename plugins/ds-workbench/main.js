@@ -18,9 +18,13 @@ function refresh(){
 function requestRefresh(){refresh().catch(()=>console.warn('插件还没有准备好。'));}
 cindy.onHostMessage(msg=>{if(msg.type==='harnesses-refresh-requested')requestRefresh();});
 requestRefresh();
+globalThis.addEventListener?.('online',event=>{
+  if(event.isTrusted)cindy.node.request({method:'issueOnline',params:{},timeoutMs:5000}).catch(()=>{});
+});
 if(typeof BroadcastChannel==='function'){
   const channel=new BroadcastChannel('ds-workbench-v2');
   const allowed=new Set(['view','control','report','quota','importReport','dsCheck','check','pick','chooseProject','ensureProject','grant','revoke','makeInvite','newRequest','adminProfile','adminCheck','adminStatus','adminStart','adminDevices','adminNote','sshView','inspectInvite','inspectReply','provision','pair','finish','node-install']);
+  allowed.add('reportIssue');
   const seen=new Map();
   const chooserErrors=new Set(['CANCELLED','BUSY','RATE_LIMITED','PERMISSION_DENIED','DIR_NOT_FOUND','NOT_DIRECTORY','INVALID_REQUEST','HOST_NOT_READY','UNSUPPORTED']);
   function errorCode(r){

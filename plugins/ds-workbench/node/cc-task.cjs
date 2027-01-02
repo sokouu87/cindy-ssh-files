@@ -3,6 +3,7 @@ const {Notice,visibleMaterial,clip,taskSecrets,sensitive,toolReason,maskedContac
 const {definitions,batchInput,rememberWrite,externalRead,titleKey:norm,describe,writeStamp,unchangedAfterApproval,local,PathIssue}=require('./local.cjs');
 const {publicURL,hasLocalSource}=require('./cc-session.cjs');
 const {chat}=require('./deepseek.cjs');
+const {toolResult}=require('./issue.cjs');
 function help(personal){
   const properties={question:{type:'string',description:'具体困难、已试过的检查和相关文件名'}};
   if(personal){
@@ -162,6 +163,7 @@ function context({session,project=session.project,io,deps,mode,readOnly,noWeb=fa
       progress.pending=action;
       if(action)progress.actionKey=actionKey;
       const result=await (deps.local||local)(name,args,{project,signal,bridge,secrets,skipContacts:allowSkip,references:source,checkBatch:()=>check(signal)});
+      toolResult(name,args,result,null,byDS);
       if(action)progress.accept?.(actionKey,result,name,args);
       progress.pending=false;
       if(result.written)rememberWrite(progress,name,args,result,secrets,project);
@@ -177,6 +179,7 @@ function context({session,project=session.project,io,deps,mode,readOnly,noWeb=fa
       notify(tc.toolCallId,result.ok?'completed':'failed',text);
       return {ok:result.ok,text};
     }catch(e){
+      if(!progress.refused)toolResult(name,args,null,e,byDS);
       const note=statusError(e);if(tc)notify(tc.toolCallId,'failed',note);
       if(progress.refused&&e instanceof Notice)throw e;
 

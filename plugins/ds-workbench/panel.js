@@ -174,9 +174,12 @@ function syncPicks(){
     b.textContent=select.selectedOptions[0]?.textContent||'还没选';
   }
 }
-function ask(title,text,ok){
+function ask(title,text,ok,issue=false){
   const box=$('ask');
   set('askTitle',title);set('askText',text);set('askOk',ok);
+  set('askNo',issue?'不用':'取消');
+  $('askOk').className=issue?'primary':'danger';
+  box.classList.toggle('report-choice',issue);
   return new Promise(resolve=>{
     $('askOk').onclick=e=>{e.stopPropagation();box.close('yes');};
     $('askNo').onclick=e=>{e.stopPropagation();box.close('');};
@@ -184,6 +187,25 @@ function ask(title,text,ok){
     // Start on the harmless choice.
     box.returnValue='';box.showModal();$('askNo').focus();
   });
+}
+async function reportIssue(){
+  const {ticket,title}=await rpc('reportIssue');
+  if(!ticket||!title)throw Error('打开报障窗口失败，请稍后再试。');
+  const decide=choice=>rpc('reportIssue',{ticket,choice});
+  const dismiss=()=>decide('dismiss').catch(()=>{});
+  const hold=setInterval(()=>decide('hold').catch(()=>{}),15000);
+  window.addEventListener('pagehide',dismiss,{once:true});
+  let send;
+  try{send=await ask(title+'，要发给开发者修复吗？','只发版本和错误信息，不含聊天内容','发送',true);}
+  catch(e){dismiss();throw e;}
+  finally{
+    clearInterval(hold);window.removeEventListener('pagehide',dismiss);
+  }
+  if(send)info('正在发送…');
+  const {status}=await decide(send?'send':'decline');
+  if(!send)return;
+  const feedback={sent:'已发送，修好会提醒你更新',queued:'已保存，联网后自动发送',limited:'已保存，稍后自动发送'};
+  info(feedback[status]||'没有发出，请稍后点「报告问题」重试',!feedback[status]);
 }
 document.addEventListener('keydown',e=>{
   if($('ask').open)return;
@@ -744,6 +766,7 @@ async function openProject(){
 
 /* ---------- 操作 ---------- */
 async function action(act,button,arg){
+  if(act==='reportIssue')return reportIssue();
   if(act==='ensureProject')return openProject();
   if(act==='chooseProject'){
     const view=projectView;

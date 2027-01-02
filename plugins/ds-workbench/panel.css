@@ -18,6 +18,8 @@ ol,ul{padding-left:22px;margin:8px 0 0}li{margin:5px 0;color:var(--muted)}
 
 /* 顶部 */
 .top{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;border-bottom:1px solid var(--line);margin-bottom:20px}
+.topActions{display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end;flex:none}
+@media(max-width:720px){.top{flex-wrap:wrap}.topActions{padding-bottom:8px}}
 nav{display:flex;flex-wrap:wrap;gap:0 20px;min-width:0}
 nav button{border:0;border-bottom:3px solid transparent;border-radius:0;background:transparent;color:var(--muted);padding:8px 0;margin-bottom:-1px}
 nav button:hover:not(:disabled){background:transparent;border-color:var(--line);color:var(--ink)}
@@ -102,6 +104,9 @@ details{margin-top:14px;min-width:0}summary{cursor:pointer;font-weight:550;color
 
 dialog{width:min(430px,calc(100vw - 28px));border:1px solid var(--field);border-radius:15px;padding:22px;background:var(--surface);color:var(--ink);box-shadow:0 16px 50px #0005}
 dialog::backdrop{background:#0006}
+dialog.report-choice .row{flex-direction:row-reverse;gap:10px}
+dialog.report-choice button{flex:1;min-width:68px}
+dialog.report-choice h2{line-height:1.55;overflow-wrap:anywhere}
 
 @media(max-width:560px){
   main{padding:10px}h1{font-size:22px;margin-bottom:12px}nav{gap:0 15px}.top{margin-bottom:14px}
