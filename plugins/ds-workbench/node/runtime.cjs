@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const {isIP} = require('node:net');
 const json = file => JSON.parse(fs.readFileSync(file,'utf8'));
-const bad = () => { throw new Error('请在新机接入页重新核对个人 SSH 配置。'); };
+const bad = () => { throw new Error('请到「连接 Claude」重新检查服务器连接。'); };
 // The launcher and the installer derive exactly the same SSH arguments.
 // No arbitrary SSH options, ProxyCommand or shell fragments in the saved profile.
 const alias = 'cindy-auto';

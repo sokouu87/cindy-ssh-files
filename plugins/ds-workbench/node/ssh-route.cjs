@@ -8,12 +8,12 @@ const {cli,cliModel,session,usageReported}=require('./cc-session.cjs');
 const options=Object.freeze({sonnet:'medium',opus:'medium',haiku:'low'});
 function routeFrom(home=os.userInfo().homedir){
   const current=pairing.inspect(home);
-  if(!current.ready)throw new Notice('请先在「新机接入」完成配对和登录检查。');
+  if(!current.ready)throw new Notice('请先到「连接 Claude」连好服务器并登录 Claude。');
   return 'ssh:'+current.deviceId;
 }
 function command(view,model,effort=options[model],cc,exact){
-  if(effort!=='low'&&effort!==options[model]&&!(cc&&effort==='high'&&model!=='haiku'))throw new Notice('该强度不可用。');
-  if(!Object.hasOwn(options,model)||!/^cindy-[a-f0-9]{8}$/.test(view.user))throw new Notice('顾问模型或个人 SSH 身份不可用。');
+  if(effort!=='low'&&effort!==options[model]&&!(cc&&effort==='high'&&model!=='haiku'))throw new Notice('这个思考强度不能用。');
+  if(!Object.hasOwn(options,model)||!/^cindy-[a-f0-9]{8}$/.test(view.user))throw new Notice('这个 Claude 模型不能用，或者服务器连接有问题。');
   // All commands and flags are static. User content can only flow through stdin,
   // after host key verification, login preflight and a final local consent check.
   return [
@@ -61,8 +61,8 @@ function parse(data,model,cc,exact){
 function createSSH(site,home=os.userInfo().homedir,override={}){
   function verify(){
     const v=pairing.inspect(home);
-    if(!v.ready&&v.stage==='start')throw Object.assign(new Notice('未找到本机 SSH 配对，本次未发送给 Claude。'),{canUseDS:true});
-    if(!v.ready||'ssh:'+v.deviceId!==site)throw new Notice('SSH 配对已变更，请核对新指纹并重新授权项目。');
+    if(!v.ready&&v.stage==='start')throw Object.assign(new Notice('这台电脑还没连好服务器，这次没有发给 Claude。'),{canUseDS:true});
+    if(!v.ready||'ssh:'+v.deviceId!==site)throw new Notice('服务器连接有变化。请核对新的指纹，再到「项目授权」重新设置。');
     return v;
   }
   async function profile(){
@@ -78,12 +78,12 @@ function createSSH(site,home=os.userInfo().homedir,override={}){
     try{
       const who=await run(cfg,'id -un',{timeout:22000,signal});
       if(who.code!==0)throw diagnosis.fault(diagnosis.classify(who));
-      if(who.stdout.trim()!==v.user)throw new Notice('SSH 身份与预期不符。');
+      if(who.stdout.trim()!==v.user)throw new Notice('服务器或账号和原来记录的对不上。');
       await preflight(cfg,(c,cmd,o)=>run(c,cmd,{...o,signal}));verify();
       return cfg;
     }catch(e){
       if(e instanceof Notice)throw e;
-      if(e?.code==='LOGIN_REQUIRED')throw Object.assign(new Notice('本人 Claude 登录已失效，请回到「新机接入」重新登录。'),{canUseDS:true});
+      if(e?.code==='LOGIN_REQUIRED')throw Object.assign(new Notice('Claude 登录过期了，请到「连接 Claude」重新登录。'),{canUseDS:true});
       if([30,31,32,33,39,43,44].includes(e?.sshExit)||e?.name==='AbortError')
         throw Object.assign(new Notice(diagnosis.explain(e)),{canUseDS:true});
       throw new Notice(diagnosis.explain(e));

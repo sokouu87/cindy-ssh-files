@@ -998,14 +998,14 @@ function describe(name,args,bridge){
     }
     if(backup)for(const name of ['pending.json','index.json','.gitignore'])paths.push(path.join(backup,name));
     if(args.items.length>6)preview['其余']=(args.items.length-6)+' 项见下方完整清单';
-    return {kind:backup?'move':'edit',title:(backup?'移动':restore?'按清单恢复':'复制')+' '+args.items.length+' 个文件'+(backup?' · 保留原件':' · 来源 → 目标成对列出，不覆盖'),
+    return {kind:backup?'move':'edit',title:(backup?'移动':restore?'按清单恢复':'复制')+' '+args.items.length+' 个文件'+(backup?' · 保留原件':' · 左边是原来的，右边是新的，不会覆盖'),
       rawInput:{...preview,operation:args.operation,items:args.items,paths,...(restore?{manifest:restore.manifest}:{}),...(backup?{backup}:{})}};
   }
   // Cindy derives the edit preview from these exact field names on the Edit card.
   if(name==='edit_file')return {title:'Edit',kind:'edit',rawInput:{path:args.path,file_path:args.path,old_string:args.old_text,new_string:args.new_text,replace_all:allMatches(args)}};
   if(name==='lookup_papers')return {title:'Crossref · 核对文献',kind:'search',rawInput:{query:args.query}};
-  if(name==='save_references')return {title:'追加已核对文献',kind:'edit',rawInput:{file_path:args.path,content:args.items.map(citation).join('\n')}};
-  const desc={list_files:['List','search'],read_file:['Read','read'],search_text:['Search','search'],write_file:['Write','edit'],terminal:['PowerShell','execute'],lookup_tools:['查找 Cindy 工具','search'],ask_adviser:['征询尔湾 Claude','think']};
+  if(name==='save_references')return {title:'把核对过的文献加进文档',kind:'edit',rawInput:{file_path:args.path,content:args.items.map(citation).join('\n')}};
+  const desc={list_files:['List','search'],read_file:['Read','read'],search_text:['Search','search'],write_file:['Write','edit'],terminal:['PowerShell','execute'],lookup_tools:['查找 Cindy 工具','search'],ask_adviser:['请 Claude 出主意','think']};
   if(name==='call_tool'){
     const tool=bridge.get(args.id);
     if(!tool||!args.arguments||Array.isArray(args.arguments)||typeof args.arguments!=='object')throw new Notice('先查找并选择有效工具及参数。');

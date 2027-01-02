@@ -34,6 +34,7 @@ node/connection-error.cjs
 node/desktop.cjs
 node/guide.cjs
 node/admin.cjs
+node/notes.cjs
 node/enroll.cjs
 node/iap.cjs
 node/pairing.cjs

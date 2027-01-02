@@ -9,10 +9,10 @@ const argv=process.argv.slice(2);
 const idx=argv.indexOf('--cindy-account-dir');
 const accountDir=idx<0?undefined:argv[idx+1];
 if(idx>=0&&(!accountDir||!path.isAbsolute(accountDir)||!fs.existsSync(accountDir)||!fs.statSync(accountDir).isDirectory())){
-  process.stderr.write('DS 账号目录不可用。请重新关联此账号。\n');process.exit(1);
+  process.stderr.write('DeepSeek 账号的文件夹打不开。请重新连接这个账号。\n');process.exit(1);
 }
 const remote=argv.some(arg=>['--cindy-remote-workspace','--cindy-guest-workspace','--cindy-host-tools-only'].includes(arg));
-const modes=[{id:'default',name:'逐项确认'},{id:'auto',name:'自动审批'},{id:'plan',name:'只读计划'}];
+const modes=[{id:'default',name:'每一步都问我'},{id:'auto',name:'自动同意'},{id:'plan',name:'只看不改，先出计划'}];
 function config(s){
   const select=(id,name,currentValue,options)=>({id,name,category:id,type:'select',currentValue,options:options.map(x=>({value:x.id,name:x.name}))});
   return [select('model','模型',s.model,MODELS),select('mode','模式',s.mode,modes)];
@@ -52,20 +52,20 @@ async function handle(x){
   const fail=(message,code=-32602)=>{if(id!=null)emit({id,error:{code,message}});};
   try{
     if(method==='initialize'&&phase==='start'){
-      if(remote||process.platform!=='win32')return fail('此版本仅支持本人的 Windows 本机任务，不能使用远程或访客工作区。');
+      if(remote||process.platform!=='win32')return fail('只能处理你自己这台 Windows 电脑上的任务，不能用在远程或访客工作区。');
       phase='ready';
       return reply({protocolVersion:1,_meta:{permissionGate:{supported:true}},agentCapabilities:{loadSession:true,sessionCapabilities:{close:{},resume:{}},
         promptCapabilities:{image:!!personalState().personal,audio:false,embeddedContext:false},mcpCapabilities:{http:true,sse:false}},
-        authMethods:[],agentInfo:{name:'ds-workbench',title:'DS 智能协作',version}});
+        authMethods:[],agentInfo:{name:'ds-workbench',title:'Claude 远程',version}});
     }
     if(['session/new','session/load','session/resume'].includes(method)){
-      if(phase!=='ready'||!acceptsLocalOwner(p,{opening:true}))return fail('请新建本人本机项目任务。');
+      if(phase!=='ready'||!acceptsLocalOwner(p,{opening:true}))return fail('请在这台电脑上新建一个自己的任务。');
       phase='opening';
       let project;
       try{project=folderId(p.cwd);}
-      catch{throw new Notice('当前工作目录无法打开。请点「返回编辑」，核对目录、原稿、附件和模型。要换目录，在原输入框选择项目。找不到路径可在「DS 智能协作 → 工作台 → 查找并复制路径」查看。');}
+      catch{throw new Notice('这个任务的文件夹打不开。请点「返回编辑」，检查文件夹、写好的内容、附件和模型。要换文件夹，就在原来的输入框里选项目。不知道文件夹在哪，到「Claude 远程」的工作台点「只查位置」。');}
       const key=await apiKey(accountDir);
-      if(!key){phase='ready';return fail('请在「DS 智能协作」供应商设置添加 DeepSeek API Key，或配置当前用户的 DEEPSEEK_API_KEY。',-32000);}
+      if(!key){phase='ready';return fail('还没有 DeepSeek 密钥。请到「Claude 远程」的工作台，点「管理 DeepSeek 账号」添加。',-32000);}
       if(phase!=='opening')return fail('任务已经关闭。');
       const account=hash(key),db=personalState(),historyDb=accountDir?state(path.join(accountDir,'ds-history')):db;
       const restoring=method!=='session/new';
@@ -80,7 +80,7 @@ async function handle(x){
       }
       return reply({sessionId:s.id,configOptions:config(s),models:{currentModelId:s.model,availableModels:MODELS.map(m=>({modelId:m.id,name:m.name}))},modes:{currentModeId:s.mode,availableModes:modes}});
     }
-    if(!session||phase!=='open'||p.sessionId!==session.id)return fail('会话未打开。',-32002);
+    if(!session||phase!=='open'||p.sessionId!==session.id)return fail('这个任务还没打开。',-32002);
     const s=session;
     const modelWrite=method==='session/set_model'||(method==='session/set_config_option'&&p.configId==='model');
     if(method==='session/cancel'||method==='session/close')s.cancelEpoch=(s.cancelEpoch||0)+1;
@@ -89,7 +89,7 @@ async function handle(x){
       const epoch=s.cancelEpoch;
       while(s.savingModel){
         try{await s.savingModel;}catch(e){if(method==='session/prompt')throw e;}
-        if(session!==s||phase!=='open')return fail('会话已关闭。',-32002);
+        if(session!==s||phase!=='open')return fail('这个任务已经关闭。',-32002);
         if(method==='session/prompt'&&s.cancelEpoch!==epoch)return reply({stopReason:'cancelled'});
       }
     }
@@ -112,11 +112,11 @@ async function handle(x){
           try{await s.savingModel;}finally{s.savingModel=null;}
         }
         s.model=value;
-      }else return fail('请在空闲时选择可用模型或模式。');
+      }else return fail('请等这次做完，再换模型或模式。');
       return reply(method==='session/set_config_option'?{configOptions:config(s)}:{});
     }
-    if(method!=='session/prompt')return fail('未支持此操作。',-32601);
-    if(active)return fail('请等待上一轮结束。');
+    if(method!=='session/prompt')return fail('这个操作不支持。',-32601);
+    if(active)return fail('上一次还没做完，请稍等。');
     const controller=new AbortController();active=controller;
     const signal=controller.signal;
     const send=data=>{if(!signal.aborted&&session===s)update(s.id,data);};
@@ -135,6 +135,6 @@ async function handle(x){
   }
 }
 const lines=readline.createInterface({input:process.stdin,crlfDelay:Infinity});
-lines.on('line',line=>{try{void handle(JSON.parse(line));}catch{emit({id:null,error:{code:-32700,message:'无法识别 ACP 消息。'}});}});
+lines.on('line',line=>{try{void handle(JSON.parse(line));}catch{emit({id:null,error:{code:-32700,message:'看不懂 Cindy 发来的内容。'}});}});
 lines.on('close',()=>{phase='closed';active?.abort();cancelPermissions();});
 process.stdout.on('error',()=>{active?.abort();cancelPermissions();process.exitCode=1;});

@@ -1,10 +1,10 @@
 {
   "schemaVersion": 3,
   "id": "ds-workbench",
-  "name": "DS 智能协作",
-  "version": "1.2.6",
+  "name": "Claude 远程",
+  "version": "1.3.0",
   "minCindyVersion": "0.1.216",
-  "description": "个人 SSH 配对后，Claude Code 主导 Windows 本机项目，可读改文件、运行测试、看图和联网。DeepSeek 协助核查并在需要时接手。任务资料发送给所用云端模型，按服务商用量计费。",
+  "description": "让 Claude 和 DeepSeek 一起处理这台电脑上的项目：改文件、运行测试、看图、上网查资料。连好你自己的服务器后，默认由 Claude 干活，DeepSeek 帮忙检查，必要时接着做。没连服务器也能只用 DeepSeek。任务内容会发给所用的云端模型，按用量收费。",
   "launch": "resident",
   "entry": "main.js",
   "node": {
@@ -17,8 +17,8 @@
   "harnesses": [
     {
       "id": "ds-router",
-      "name": "DS 智能协作",
-      "description": "已配对的个人项目由 Claude Code 主导，可说「只用 DS」。",
+      "name": "Claude 远程",
+      "description": "连好自己的服务器后由 Claude 干活。只想用 DeepSeek，就说「只用 DS」。",
       "protocol": "acp",
       "entry": "node/agent.cjs"
     }
@@ -28,8 +28,8 @@
   "settingsHtml": "panel.html",
   "panel": {
     "position": "tab",
-    "title": "DS 智能协作",
+    "title": "Claude 远程",
     "html": "panel.html"
   },
-  "releaseNotes": "工作台选择文件夹后，配对状态反复刷新或等待超时再点不会丢掉原窗口的结果。补充侧栏查找和核对模型提示。DS 接手新问题时标明本轮任务，减少误用上一轮文件操作指令。包含 1.2.5 的项目选择和普通对话修复，从 1.2.4 或更早版本升级请核对新增工作区权限。"
+  "releaseNotes": "「DS 智能协作」改名为「Claude 远程」，原有连接和设置保留。重新整理了界面，键盘和读屏都能操作。开通新电脑时要写一个不重名的备注，最多 40 个字。可以在「已开通的电脑」里修改或补记，备注只保存在管理电脑上。从 1.2.4 或更早版本更新时，Cindy 会请你确认「工作区」权限，用来选择文件夹、新建或查找任务。"
 }

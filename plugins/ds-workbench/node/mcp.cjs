@@ -6,7 +6,7 @@ const {Notice,visibleMaterial,clip,sensitive,sensitiveReason,contactOnly,redactC
 const delegation=/(?:^|[.:/_-])(?:start_team|create_worker|send_to_worker|send_to_lead|dispatch_worker|spawn_worker|delegate_task|cindy_orca|orca_worker_bridge)(?:$|[.:/_-])/i;
 function checkTool(name,args){
   if(delegation.test(name)||(/(?:^|[.:/_-])call_tool$/i.test(name)&&delegation.test(args?.name)))
-    throw new Notice('DS 智能协作不支持派发子任务，未执行。请直接完成本机任务。');
+    throw new Notice('Claude 远程不能再派发子任务，这次没有执行。请直接完成这台电脑上的任务。');
 }
 
 // Accept only loopback bridges attached to the current task by Cindy.
@@ -31,20 +31,20 @@ function connect(server,request=fetch){
     if(ready||session){headers.set('MCP-Protocol-Version',version);if(session)headers.set('Mcp-Session-Id',session);}
     const payload={jsonrpc:'2.0',method,params,...(notification?{}:{id})};
     const response=await request(url,{method:'POST',headers,signal:AbortSignal.any([signal,AbortSignal.timeout(method==='tools/call'?180000:15000)]),redirect:'error',body:JSON.stringify(payload)});
-    if(!response.ok){await response.body?.cancel().catch(()=>{});throw new Notice('Cindy 工具连接不可用，请检查当前任务授权。');}
+    if(!response.ok){await response.body?.cancel().catch(()=>{});throw new Notice('连不上 Cindy 的工具，请检查这个任务的权限。');}
     if(method==='initialize'){session=response.headers.get('Mcp-Session-Id');if(session)quiet.push(session);}
     if(notification){await response.body?.cancel();return;}
-    if(!response.body)throw new Notice('工具返回为空。');
+    if(!response.body)throw new Notice('工具没有返回内容。');
     const stream=response.headers.get('Content-Type')?.includes('text/event-stream');
     const decoder=new TextDecoder();let pending='',size=0;
     const check=msg=>{
       if(msg?.id!==id)return;
-      if(msg.error||!msg.result)throw new Notice('Cindy 工具拒绝请求或返回异常。');
+      if(msg.error||!msg.result)throw new Notice('Cindy 的工具拒绝了，或者出错了。');
       return msg.result;
     };
     for await(const chunk of response.body){
       size+=chunk.byteLength;
-      if(size>2*1024*1024)throw new Notice('工具返回超过 2 MiB，请缩小范围。');
+      if(size>2*1024*1024)throw new Notice('工具返回的内容太大（超过 2 MiB），请缩小范围。');
       pending+=decoder.decode(chunk,{stream:true});
       if(!stream)continue;
       pending=pending.replaceAll('\r\n','\n');
@@ -57,12 +57,12 @@ function connect(server,request=fetch){
       }
     }
     if(!stream){const result=check(JSON.parse(pending+decoder.decode()));if(result)return result;}
-    throw new Notice('工具返回不完整。');
+    throw new Notice('工具返回的内容不完整。');
   }
   async function list(signal){
     if(!ready){
       const cap=await rpc('initialize',{protocolVersion:version,capabilities:{},clientInfo:{name:'ds-workbench',version:require('../ghost.json').version}},signal);
-      if(!cap.protocolVersion||!cap.capabilities?.tools)throw new Notice('此连接没有开放工具。');
+      if(!cap.protocolVersion||!cap.capabilities?.tools)throw new Notice('这个连接没有能用的工具。');
       version=cap.protocolVersion;
       await rpc('notifications/initialized',{},signal,true);
       ready=true;
@@ -100,10 +100,10 @@ function connect(server,request=fetch){
         }catch{/* Plain text starting with a bracket. */}
       }
       const shown=visibleMaterial(value,protectedValues);
-      return {ok:!res.isError,text:shown.opaque?'〔已收到工具回执，返回内容已隐藏〕':shown.text};
+      return {ok:!res.isError,text:shown.opaque?'〔已经做完，返回的内容已隐藏〕':shown.text};
     }
     const read=server.name==='cindy_browser'&&name==='call_tool'&&args?.name==='browser'&&args.args?.action==='read';
-    const stop=why=>{throw new Notice((read?'网页读取':'Cindy 工具')+'结果包含敏感内容（'+why+'），已暂停，未转交模型。');};
+    const stop=why=>{throw new Notice((read?'网页':'Cindy 工具')+'返回的内容里有敏感内容（'+why+'），已经停下，没有发给模型。');};
     if(reason&&!contactOnly(reason))stop(reason);
     // 先解码结构化结果，识别被 JSON 换行和 Unicode 转义隐藏的内容。
     let clean=text;

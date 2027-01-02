@@ -6,7 +6,7 @@ const {catalog,installed,consult}=require('./advisor.cjs');
 const {createSSH}=require('./ssh-route.cjs');
 const {chat}=require('./deepseek.cjs');
 const {runPowerShell}=require('./local.cjs');
-const check=ok=>{if(!ok)throw new Notice('自检未通过。');};
+const check=ok=>{if(!ok)throw new Notice('测试没有通过。');};
 // 只执行本机固定检查。主控不得传入文本、路径、模型或命令。
 async function diagnose(db,deps={}){
   const steps=[],signal=AbortSignal.timeout(150000);
@@ -79,7 +79,7 @@ function manager(db,dir=root(),deps={}){
       case 'local':await host.network(false);break;
       case 'policy':case 'cut':case 'test':host.manage(p);break;
       case 'join':{
-        if(joining||(client.bound()&&!revoked))throw new Notice('终端已接入或正在连接。');
+        if(joining||(client.bound()&&!revoked))throw new Notice('这台电脑已经加入，或者正在连接。');
         joining=true;
         try{await client.join(p.url,p.code,p.name,(await db.report()).here.device);}
         finally{joining=false;}
@@ -87,14 +87,14 @@ function manager(db,dir=root(),deps={}){
       }
       case 'consent':{
         if(p.key!==null){
-          if(!client.bound()||p.confirm!==true)throw new Notice('请先接入主控，并确认自检授权。');
+          if(!client.bound()||p.confirm!==true)throw new Notice('请先加入主控电脑，再同意测试。');
           const key=await (deps.key||apiKey)(),item=db.summary().projects.find(x=>x.key===p.key);
-          if(!key||!item||!db.valid(folderId(item.name),hash(key)))throw new Notice('请用默认 DS 账号授权独立测试项目。');
+          if(!key||!item||!db.valid(folderId(item.name),hash(key)))throw new Notice('请用默认的 DeepSeek 账号，在「项目授权」里设置一个专门用来测试的项目。');
         }
         await db.consent(p.key);await tick();break;
       }
       case 'view':if(client.bound()&&!testing)await tick();break;
-      default:throw new Notice('未知管理操作。');
+      default:throw new Notice('这个操作不支持。');
     }
     if(p.action==='remove'&&client.bound())await tick();
     return {code,revoked,warning:host.warning(),retryDirect:host.running()&&host.restore()&&!host.direct(),direct:host.direct(),history:host.history(),running:host.running(),devices:host.list(),bound:client.bound(),missing:client.missing(),last,testing,

@@ -302,7 +302,7 @@ def propose(files, new_version, notes):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--ds", action="store_true", help="打包或发布 DS 智能协作试用版")
+    parser.add_argument("--ds", action="store_true", help="打包或发布 Claude 远程（原 DS 智能协作）")
     group = parser.add_mutually_exclusive_group()
     group.add_argument("--publish", action="store_true", help="发布当前已提交版本或核对同版发布")
     group.add_argument("--next", action="store_true", help="交互式检查、升级版本、提交并发布")

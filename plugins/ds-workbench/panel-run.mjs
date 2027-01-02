@@ -36,23 +36,23 @@ export async function perform(home,options,overrides={}) {
       invite:'CINDY-INVITE '+options.address+' '+options.port,receipt:options.receipt,renewLogin:options.renewLogin,
       expected:state.serverFingerprint??(options.receipt?pairing.receipt(options.receipt,state.user).serverFingerprint:undefined)
     });
-    if(!isDeepStrictEqual(options,request))throw new Error('配对信息已变化，请刷新向导。');
+    if(!isDeepStrictEqual(options,request))throw new Error('配对信息有变化，请回到 Cindy 刷新。');
     await wizard(home,{...overrides,panel:request});
   });
 }
 if(process.argv[1] && pathToFileURL(process.argv[1]).href.toLowerCase()===import.meta.url.toLowerCase()) {
   const raw=process.env.CINDY_PUBLIC_PAIRING;
   delete process.env.CINDY_PUBLIC_PAIRING;
-  process.title='Cindy | DS SSH';
+  process.title='Claude 远程 · 连接服务器';
   try {
-    if(!raw||raw.length>2048)throw Error('请从 Cindy 向导启动。');
+    if(!raw||raw.length>2048)throw Error('请在 Cindy 的「连接 Claude」里打开这个窗口。');
     const plan=JSON.parse(raw);
-    console.log('请由本人操作。请先暂停屏幕共享，勿转发密钥口令、登录链接或登录码。');
-    if(plan.action==='finish')console.log('若官方网页给出登录码，请按提示粘贴到当前窗口。登录完成后会自动继续。\n');
+    console.log('请本人操作，先停止屏幕共享。密钥密码、登录链接和登录码不要发给任何人。');
+    if(plan.action==='finish')console.log('如果网页给了一串登录码，把它粘贴到这个窗口。登录好以后会自动继续。\n');
     await perform(os.userInfo().homedir,plan);
   } catch(error) {
     process.exitCode=exitFor(error);
-    console.error('\n未完成  '+diagnosis.explain(error));
+    console.error('\n没有做完  '+diagnosis.explain(error));
     if(process.stdin.isTTY) {
       const io=createInterface({input:process.stdin,output:process.stdout});
       try {await io.question('按回车返回 Cindy。');} finally {io.close();}

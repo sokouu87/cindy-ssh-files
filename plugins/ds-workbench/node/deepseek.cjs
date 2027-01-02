@@ -1,8 +1,8 @@
 'use strict';
 const {Notice,MODELS}=require('./common.cjs');
-const errorHint=code=>({400:'请求格式或上下文长度不合适，请缩短材料后重试。',401:'DeepSeek 密钥无效。请在模型供应商中检查账号。',402:'DeepSeek 余额不足。',403:'当前账号未开放该能力。',429:'DeepSeek 请求过于频繁，稍后再试。'}[code]||'DeepSeek 暂时无法响应。');
+const errorHint=code=>({400:'发给 DeepSeek 的内容太长或格式不对，请缩短一些再试。',401:'DeepSeek 密钥不对。请到 Cindy 设置的「模型供应商」里检查账号。',402:'DeepSeek 余额不够了。',403:'这个 DeepSeek 账号不能用这项功能。',429:'用得太频繁，DeepSeek 暂时不接，请过一会儿再试。'}[code]||'DeepSeek 暂时没有回应，请过一会儿再试。');
 async function models(key,request=fetch){
-  if(!key)throw new Notice('未配置 DeepSeek 账号。');
+  if(!key)throw new Notice('还没有添加 DeepSeek 账号。');
   const res=await request('https://api.deepseek.com/models',{headers:{Authorization:'Bearer '+key},signal:AbortSignal.timeout(14000),redirect:'error'});
   if(!res.ok)throw new Notice(errorHint(res.status));
   const data=await res.json();
@@ -12,7 +12,7 @@ async function* events(res,signal){
   const dec=new TextDecoder();let buf='';
   for await (const part of res.body){
     signal.throwIfAborted();buf+=dec.decode(part,{stream:true});
-    if(buf.length>4*1024*1024)throw new Notice('模型返回了过大的数据。');
+    if(buf.length>4*1024*1024)throw new Notice('DeepSeek 发回的内容太大，已经停下。');
     let nl;
     while((nl=buf.indexOf('\n'))>=0){
       const line=buf.slice(0,nl).trim();buf=buf.slice(nl+1);
@@ -37,7 +37,7 @@ function retryDelay(res,attempt){
   if(Number.isFinite(ms)&&ms<=30000)return Math.max(250,ms);
 }
 async function chat({key,model,messages,tools,signal,onText,onReceipt,request=fetch,beforeRetry}){
-  if(!MODELS.some(m=>m.id===model))throw new Notice('无效的 DS 模型。');
+  if(!MODELS.some(m=>m.id===model))throw new Notice('没有这个 DeepSeek 模型。');
   const timer=new AbortController(),abort=AbortSignal.any([signal,timer.signal]);
   let idle;
   const reset=()=>{clearTimeout(idle);idle=setTimeout(()=>timer.abort(),180000);idle.unref?.();};
@@ -50,7 +50,7 @@ async function chat({key,model,messages,tools,signal,onText,onReceipt,request=fe
       abort.throwIfAborted();reset();
       let res;
       try{res=await request('https://api.deepseek.com/chat/completions',options);}
-      catch{throw new Notice('DeepSeek 连接失败。请核对网络后重试。');}
+      catch{throw new Notice('连不上 DeepSeek。请检查网络再试。');}
       // Only retry a rejected HTTP request. An accepted stream never replays,
       // even on a broken connection or a partial tool call.
       if(res.ok)return await readReply(res,abort,onText,onReceipt,reset);
@@ -68,9 +68,9 @@ async function chat({key,model,messages,tools,signal,onText,onReceipt,request=fe
     }
   }catch(e){
     signal.throwIfAborted();
-    if(timer.signal.aborted)throw new Notice('DS 长时间未返回新内容。没有重放未确认的请求。');
+    if(timer.signal.aborted)throw new Notice('DeepSeek 很久没有回应，已经停下，没有自动重发。');
     if(e instanceof Notice)throw e;
-    throw new Notice('DS 回复流中断。未执行不完整的工具请求。');
+    throw new Notice('DeepSeek 说到一半断了，没说完的操作没有执行。');
   }finally{clearTimeout(idle);}
 }
 async function readReply(res,abort,onText,onReceipt,reset){
@@ -87,30 +87,30 @@ async function readReply(res,abort,onText,onReceipt,reset){
   }
   for await(const frame of frames()){
     reset();
-    if(frame.error)throw new Notice('DS 返回错误，本轮已停止。');
+    if(frame.error)throw new Notice('DeepSeek 出错了，这次已经停下。');
     if(typeof frame.id==='string'&&frame.id.length<=160)receiptId=frame.id;
     if(frame.usage){
       usage=frame.usage;
       onReceipt?.(usage,receiptId);
     }
     const c=frame.choices?.[0];if(!c)continue;
-    if(finish&&(c.delta?.content||c.delta?.tool_calls?.length))throw new Notice('DS 结束后仍返回了新的内容，已停止。');
+    if(finish&&(c.delta?.content||c.delta?.tool_calls?.length))throw new Notice('DeepSeek 说完以后又发来内容，已经停下。');
     const d=c.delta||{};
     if(typeof d.content==='string'&&d.content){text+=d.content;onText?.(d.content);}
     for(const t of d.tool_calls||[]){
-      if(!Number.isInteger(t.index)||t.index<0||t.index>=32)throw new Notice('模型工具调用格式无效。');
+      if(!Number.isInteger(t.index)||t.index<0||t.index>=32)throw new Notice('DeepSeek 要做的操作格式不对，没有执行。');
       const call=calls.get(t.index)||{id:'',type:'function',function:{name:'',arguments:''}};
       if(t.id)call.id=t.id;
       if(t.function?.name)call.function.name+=t.function.name;
       if(t.function?.arguments)call.function.arguments+=t.function.arguments;
-      if(call.function.arguments.length>300000)throw new Notice('单次工具参数太长，请拆分。');
+      if(call.function.arguments.length>300000)throw new Notice('一次要做的内容太长，请分成几次。');
       calls.set(t.index,call);
     }
     if(c.finish_reason)finish=c.finish_reason;
   }
-  if(!['stop','tool_calls'].includes(finish))throw new Notice(finish==='length'?'DS 输出已达上限，未执行未完成的工具。':'DS 回复不完整，已停止，不自动重发。');
+  if(!['stop','tool_calls'].includes(finish))throw new Notice(finish==='length'?'DeepSeek 这次的回答太长被截断了，没写完的操作没有执行。':'DeepSeek 的回答不完整，已经停下，没有自动重发。');
   const list=[...calls.values()];
-  if(list.some(x=>!x.id||!x.function.name)||new Set(list.map(x=>x.id)).size!==list.length||(!list.length&&!text.trim()))throw new Notice('DS 没有返回完整内容。');
+  if(list.some(x=>!x.id||!x.function.name)||new Set(list.map(x=>x.id)).size!==list.length||(!list.length&&!text.trim()))throw new Notice('DeepSeek 没有把内容回答完整。');
   return {message:{role:'assistant',content:text||null,...(list.length?{tool_calls:list}:{})},calls:list,usage,receiptId,...(trailerLost?{trailerLost:true}:{})};
 }
 module.exports={models,chat,events};

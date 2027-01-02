@@ -17,10 +17,10 @@ function category(code,stderr){
 export function runSshOneShot(config,command,options={}){
   const {timeout=25000,maxOutputBytes=32768,signal,body,guard,dispatching,spawnImpl=spawn}=options;
   const route=config.sshRoutes[0];
-  if(config.sshRoutes.length!==1||route.kind!=='direct'||route.host!=='cindy-auto')throw Error('SSH 配置无效。');
+  if(config.sshRoutes.length!==1||route.kind!=='direct'||route.host!=='cindy-auto')throw Error('SSH 设置不对。');
   const marker=body===undefined?'':randomBytes(18).toString('hex');
   const cmd=marker?command.replace('__READY__',marker):command;
-  if(marker&&!cmd.includes(marker))throw Error('缺少发送握手。');
+  if(marker&&!cmd.includes(marker))throw Error('SSH 连接没有准备好，没有发送。');
   const args=[...route.extraArgs,'-o','BatchMode=yes','-o','ConnectTimeout='+String(options.connectTimeout||15),
     '-o','ConnectionAttempts=1','-o','ServerAliveInterval=12','-o','ServerAliveCountMax=2','-T',route.host,cmd];
   signal?.throwIfAborted();
@@ -37,7 +37,7 @@ export function runSshOneShot(config,command,options={}){
       pending=pending.then(async()=>{
         if(failed)return;
         active.throwIfAborted();guard?.();
-        if(finished)throw Error('结果后出现额外消息。');
+        if(finished)throw Error('服务器在结果后面又发来内容，已经停下。');
         const reply=await options.exchange(JSON.parse(line),active);
         if(continuous){bytes-=consumed;timer.refresh();}
         active.throwIfAborted();guard?.();
@@ -46,7 +46,7 @@ export function runSshOneShot(config,command,options={}){
       }).catch(fail);
     }
     const decoder=new StringDecoder('utf8');
-    const stop=()=>{fail(Object.assign(Error('SSH 已取消或超时。'),{name:'AbortError'}));};
+    const stop=()=>{fail(Object.assign(Error('SSH 已取消，或者等太久没有结果。'),{name:'AbortError'}));};
     const timer=setTimeout(stop,timeout);
     signal?.addEventListener('abort',stop,{once:true});
     child.stderr.on('data',b=>{if(stderr.length<32768)stderr+=b.toString('utf8').slice(0,32768-stderr.length);});
@@ -56,10 +56,10 @@ export function runSshOneShot(config,command,options={}){
       if(failed)return;
       if(continuous)timer.refresh();
       stdout+=decoder.write(b);
-      if((bytes+=b.length)>maxOutputBytes)return fail(Error('SSH 响应过大。'));
+      if((bytes+=b.length)>maxOutputBytes)return fail(Error('SSH 收到的内容太大，已经停下。'));
       if(marker&&!bodySent&&stdout.includes('\n')){
         const eol=stdout.indexOf('\n');
-        if(stdout.slice(0,eol)!==marker){failed=Error('SSH 握手未通过。');child.kill();return;}
+        if(stdout.slice(0,eol)!==marker){failed=Error('SSH 连接没有通过检查，没有发送。');child.kill();return;}
         if(continuous)bytes-=Buffer.byteLength(stdout.slice(0,eol+1));
         stdout=stdout.slice(eol+1);
         try{
@@ -82,7 +82,7 @@ export function runSshOneShot(config,command,options={}){
       if(options.exchange){
         disconnected.abort();
         await pending;
-        if(bodySent&&(!finished||stdout.trim()))failed??=Error('SSH 回执不完整。');
+        if(bodySent&&(!finished||stdout.trim()))failed??=Error('SSH 收到的回执不完整。');
       }
       clearTimeout(timer);signal?.removeEventListener('abort',stop);
       if(failed){reject(failed);return;}

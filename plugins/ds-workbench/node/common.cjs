@@ -4,7 +4,7 @@ const path = require('node:path');
 const fs = require('node:fs');
 const {createHash,randomUUID} = require('node:crypto');
 const childProcess = require('node:child_process');
-const MODELS = [{id:'deepseek-flash',name:'DS 智能协作 · Flash'}, {id:'deepseek-v4-pro',name:'DS 智能协作 · Pro'}];
+const MODELS = [{id:'deepseek-flash',name:'Claude 远程 · Flash'}, {id:'deepseek-v4-pro',name:'Claude 远程 · Pro'}];
 const version = require('../ghost.json').version;
 class Notice extends Error {}
 const hash = text => createHash('sha256').update(text).digest('hex');
@@ -21,10 +21,10 @@ function brainOf(dir=__dirname) {
 const root = () => path.join(home(),'AppData','Local','Cindy-DS-Workbench',
   hash((brainOf()||__dirname).toLowerCase()).slice(0,20));
 function folderId(dir){
-  if(typeof dir!=='string'||!path.isAbsolute(dir))throw new Notice('请在本机选择项目文件夹。');
+  if(typeof dir!=='string'||!path.isAbsolute(dir))throw new Notice('请选择这台电脑上的项目文件夹。');
   const real=canonical(dir);
   const stat=fs.statSync(real,{bigint:true});
-  if(!stat.isDirectory())throw new Notice('项目目录不可用。');
+  if(!stat.isDirectory())throw new Notice('项目文件夹打不开。');
   return {real,key:hash([real.toLowerCase(),stat.dev,stat.ino,stat.birthtimeNs].join('|'))};
 }
 function windowsEnv(){
@@ -42,7 +42,7 @@ function privateCall(operation,input='',retry=true){
     seal:'$b=[Convert]::FromBase64String([Console]::In.ReadToEnd());[Console]::Write([Convert]::ToBase64String([Security.Cryptography.ProtectedData]::Protect($b,$null,[Security.Cryptography.DataProtectionScope]::CurrentUser)))',
     open:'try{$b=[Convert]::FromBase64String([Console]::In.ReadToEnd());[Console]::Write([Convert]::ToBase64String([Security.Cryptography.ProtectedData]::Unprotect($b,$null,[Security.Cryptography.DataProtectionScope]::CurrentUser)))}catch{exit 65}'
   };
-  if(process.platform!=='win32'||!Object.hasOwn(scripts,operation))throw new Notice('仅支持 Windows 桌面版。');
+  if(process.platform!=='win32'||!Object.hasOwn(scripts,operation))throw new Notice('只能在 Windows 电脑上使用。');
   return new Promise((resolve,reject)=>{
     const code="$ErrorActionPreference='Stop';Add-Type -AssemblyName System.Security;"+scripts[operation];
     const child=childProcess.execFile(winPS(),['-NoProfile','-NonInteractive','-Command',code],{
@@ -55,7 +55,7 @@ function privateCall(operation,input='',retry=true){
         setTimeout(()=>resolve(privateCall(operation,input,false)),250);
         return;
       }
-      const error=new Notice('Windows 本人凭据存储暂不可用。');
+      const error=new Notice('Windows 的加密功能暂时用不了，没法读取或保存账号。');
       if(operation==='open'&&err.code===65&&!err.killed)error.code='UNSEAL_FAILED';
       reject(error);
     });
@@ -66,7 +66,7 @@ const seal = str => privateCall('seal',Buffer.from(str).toString('base64'));
 const unseal = async str => Buffer.from(await privateCall('open',str),'base64').toString('utf8');
 function atomic(file,body) {
   const dir=path.dirname(file);fs.mkdirSync(dir,{recursive:true,mode:0o700});
-  if(fs.lstatSync(dir).isSymbolicLink())throw new Notice('不支持链接形式的保存目录。');
+  if(fs.lstatSync(dir).isSymbolicLink())throw new Notice('保存记录的文件夹是快捷链接，不能用。');
   const tmp=path.join(dir,'.ds-'+randomUUID()+'.tmp');
   fs.writeFileSync(tmp,body,{flag:'wx',mode:0o600});
   try{fs.renameSync(tmp,file);}finally{if(fs.existsSync(tmp))fs.unlinkSync(tmp);}
@@ -74,7 +74,7 @@ function atomic(file,body) {
 const validKey = s => typeof s==='string'&&/^[\x21-\x7e]{10,512}$/.test(s);
 async function apiKey(dir){
   if(dir!==undefined&&dir!==null){
-    if(!path.isAbsolute(dir))throw new Notice('账号目录无效。');
+    if(!path.isAbsolute(dir))throw new Notice('账号文件夹不对。');
     const file=path.join(dir,'ds-user.dat');
     if(!fs.existsSync(file))return '';
     const v=await unseal(fs.readFileSync(file,'utf8'));
@@ -86,7 +86,7 @@ async function apiKey(dir){
   return validKey(key)?key:'';
 }
 async function saveKey(dir,key){
-  if(!dir||!path.isAbsolute(dir)||!validKey(key))throw new Notice('请输入有效的 DeepSeek API Key。');
+  if(!dir||!path.isAbsolute(dir)||!validKey(key))throw new Notice('请填正确的 DeepSeek 密钥（API Key）。');
   atomic(path.join(dir,'ds-user.dat'),await seal(key));
 }
 function clip(text,max=12000){

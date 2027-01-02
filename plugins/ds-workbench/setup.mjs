@@ -14,14 +14,14 @@ export function sshExe() {
   const prog = process.env.ProgramFiles || 'C:\\Program Files';
   return [path.join(win,'System32','OpenSSH','ssh.exe'), path.join(prog,'OpenSSH','ssh.exe'),
     path.join(prog,'OpenSSH','OpenSSH-Win64','ssh.exe')].find(existsSync)
-    ?? fail('未找到 Windows OpenSSH 客户端。安装后重试，无需启动 SSH 服务器。');
+    ?? fail('没有找到 Windows 的“OpenSSH 客户端”。请在可选功能里开启它再试，不用开 SSH 服务器。');
 }
 
 export function profile(root, host, machineId, node='node', claude='claude') {
-  if (typeof host !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,100}$/.test(host)) fail('请使用 SSH 别名，例如 my-ai。');
-  if (!idOK(machineId)) fail('本机标识不完整，请检查此前的安装。');
+  if (typeof host !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,100}$/.test(host)) fail('请填 SSH 设置里的名字，例如 my-ai。');
+  if (!idOK(machineId)) fail('这台电脑的编号不完整，请检查以前的安装。');
   if (!(node === 'node' || isPath(node)) || !(claude === 'claude' || isPath(claude)))
-    fail('可选的两个程序路径必须是 Linux 绝对路径，请勿使用波浪号、空格或命令参数。');
+    fail('两个程序的位置要写完整，以 / 开头，不能有波浪号、空格或别的参数。');
   const remoteRoot = '~/' + privateFolder + '/' + machineId;
   return {
     sshHost:host, sshRoutes:[{kind:'direct',host,extraArgs:link.transportArgs(root,host)}], sshMux:false, sshPath:sshExe(),
@@ -72,10 +72,10 @@ export async function preflight(config, run=runSshOneShot) {
     'test -x "$N" && "$N" -e \'process.exit(Number(process.versions.node.split(".")[0])>=22?0:1)\' || exit 43\n' +
     'test -x "$C" || exit 44\nprintf "%s\\n%s\\n" "$N" "$C"';
   const probe=await remote(config,detect,run);
-  if(probe.code!==0) fail(({41:'请改用自己的 Linux 普通用户，不能用 root。',42:'服务器需要 Linux、Bash 和 base64。',
-    43:'远端需要 Node.js 22+。可给 init 追加 node 和 claude 的绝对路径。',44:'找不到远端 Claude Code。请先安装，再给出两个程序的绝对路径。'})[probe.code] ?? '远端依赖检查失败。');
+  if(probe.code!==0) fail(({41:'请用服务器上的普通账号，不能用 root。',42:'服务器要用 Linux 系统，并装有 Bash 和 base64。',
+    43:'服务器上要有 Node.js 22 或更高版本。装在别处的话，运行 init 时写上 node 和 claude 的完整位置。',44:'服务器上没有找到 Claude Code。请先装好，再写上 node 和 claude 的完整位置。'})[probe.code] ?? '服务器上需要的软件（依赖）检查没有通过。');
   const parts=probe.stdout.trim().split(/\r?\n/);
-  if(parts.length!==2 || !parts.every(isPath)) fail('SSH 输出不符合预期。请检查非交互登录的欢迎语和程序绝对路径。');
+  if(parts.length!==2 || !parts.every(isPath)) fail('SSH 收到的内容不对。请检查服务器登录时有没有显示欢迎语，以及程序的位置对不对。');
   const resolved={...config,remoteNode:parts[0],remoteClaude:parts[1]};
   // Only the login status and type cross SSH for this check, never the account profile.
   const filter='let s="";process.stdin.setEncoding("utf8").on("data",d=>s+=d).on("end",()=>{try{const a=JSON.parse(s);'+
@@ -85,13 +85,13 @@ export async function preflight(config, run=runSshOneShot) {
   let account;
   try { account=JSON.parse(status.stdout); } catch {}
   if(status.code===45 || (status.code===0 && account?.loggedIn===false))
-    throw Object.assign(new Error('请用远端本人账号运行 claude auth login 完成授权。'),{code:'LOGIN_REQUIRED'});
-  if(status.code!==0 || account?.loggedIn!==true) fail('无法确认登录状态，请核实远端官方 Claude Code 版本。');
-  if(account.authMethod !== 'claude.ai') fail('没有确认是本人的 Claude 订阅登录。请在远端检查 claude auth status 和 /status，排除其他计费来源。');
+    throw Object.assign(new Error('请用你在服务器上的账号登录 Claude，命令是 claude auth login。'),{code:'LOGIN_REQUIRED'});
+  if(status.code!==0 || account?.loggedIn!==true) fail('没法确认 Claude 有没有登录。请检查服务器上的 Claude Code 版本。');
+  if(account.authMethod !== 'claude.ai') fail('没法确认用的是你自己的 Claude 订阅。请在服务器上用 claude auth status 和 /status 检查，看看是不是用了别的付费方式。');
   const caps=await remote(resolved,advisoryProbe(resolved.remoteClaude),run);
   if(caps.code!==0||caps.stdout.trim()!=='ok'){
     const option=required.includes(caps.stdout.trim())?' '+caps.stdout.trim():'';
-    throw Object.assign(Error('无法核实 Claude Code 纯文字保护选项'+option+'。请保留配对，核对远端版本后重新检查。'),{code:'ADVISER_MODE'});
+    throw Object.assign(Error('没法确认 Claude Code 能不能限制成只用文字回答'+option+'。连接先留着，请检查服务器上的 Claude Code 版本，再重新检查。'),{code:'ADVISER_MODE'});
   }
   return resolved;
 }

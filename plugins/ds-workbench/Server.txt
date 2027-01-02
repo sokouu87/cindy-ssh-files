@@ -1,66 +1,68 @@
 # Cindy Personal SSH 1.1 | Ubuntu / Debian | LGPL-3.0-only
 # Admin: paste this entire file in your own root Bash, or run sudo bash Server.txt.
 # Only paste the single public key line from the personal SSH wizard at the prompt.
-# 管理员在自己的 Linux root 终端粘贴本文件全部内容，回车后按提示输入公钥。
-# 这将创建有 SSH Shell 的普通用户。只给可信任的人开通，请勿代替对方登录 Claude。
+# 只给管理员用。在自己的服务器上用 root 登录，把整个文件粘贴进去，按回车，再照提示粘贴公钥。
+# 这会新建一个能登录服务器的普通账号。只给信得过的人开通。Claude 由对方自己登录，不要代替。
 bash --noprofile --norc <<'CINDY_ADMIN_SCRIPT'
 set -euo pipefail
 export PATH=/usr/sbin:/usr/bin:/sbin:/bin
 umask 077
-die() { printf '\n未完成。%s\n' "$*" >&2; exit 1; }
-[[ "$(id -u)" == 0 ]] || die '请先在自己的管理终端运行 sudo -i，再粘贴完整脚本。'
-[[ -f /etc/debian_version && "$(uname -s)" == Linux ]] || die '只适用于 Debian / Ubuntu。'
+die() { printf '\n没有做完。%s\n' "$*" >&2; exit 1; }
+[[ "$(id -u)" == 0 ]] || die '权限不够。请先运行 sudo -i，再粘贴整个脚本。'
+[[ -f /etc/debian_version && "$(uname -s)" == Linux ]] || die '只能在 Debian 或 Ubuntu 系统上用。'
 case "$(uname -m)" in
   x86_64) arch=x64 ;;
   aarch64|arm64) arch=arm64 ;;
-  *) die '只支持 x86_64 / arm64。' ;;
+  *) die '只支持 x86_64 和 arm64 的服务器。' ;;
 esac
 for tool in useradd getent runuser flock ssh-keygen base64; do
-  command -v "$tool" >/dev/null || die "未找到 $tool，请先检查服务器环境。"
+  command -v "$tool" >/dev/null || die "服务器上没有 $tool 这个程序，请先装好。"
 done
 hostkey=/etc/ssh/ssh_host_ed25519_key.pub
-[[ -f "$hostkey" ]] || die '缺少标准 Ed25519 SSH 主机公钥。请让管理员核对服务器配置。'
+[[ -f "$hostkey" ]] || die '服务器上没有 Ed25519 类型的公钥文件，请检查 SSH 设置。'
 read -r htype hkey rest < "$hostkey"
-[[ "$htype" == ssh-ed25519 && "$hkey" =~ ^[A-Za-z0-9+/]{68}$ ]] || die '主机公钥格式不符。'
+[[ "$htype" == ssh-ed25519 && "$hkey" =~ ^[A-Za-z0-9+/]{68}$ ]] || die '服务器的公钥格式不对。'
 ssh-keygen -E sha256 -lf "$hostkey" >/dev/null
-printf '\n请粘贴朋友电脑显示的整行 ssh-ed25519 公钥，按回车。\n' >/dev/tty
-IFS= read -r line </dev/tty || die '需要可交互的管理员终端。'
+# CINDY_PROMPT line
+printf '\n请粘贴新电脑上显示的整行公钥（ssh-ed25519 开头），按回车。\n' >/dev/tty
+IFS= read -r line </dev/tty || die '请在能打字的服务器窗口里运行。'
 line=${line%$'\r'}
-[[ "$line" =~ ^ssh-ed25519[[:space:]]+([A-Za-z0-9+/]{68})[[:space:]]+(cindy-[0-9a-f]{8})$ ]] || die '仅接受接入向导生成的公钥行，请勿粘贴命令或私钥。'
+[[ "$line" =~ ^ssh-ed25519[[:space:]]+([A-Za-z0-9+/]{68})[[:space:]]+(cindy-[0-9a-f]{8})$ ]] || die '公钥不对。请粘贴新电脑上显示的整行公钥，不要粘贴命令或私钥。'
 blob=${BASH_REMATCH[1]}
 user=${BASH_REMATCH[2]}
 pub="ssh-ed25519 $blob $user"
-fp=$(printf '%s\n' "$pub" | ssh-keygen -E sha256 -lf -) || die '公钥无法识别。'
-[[ "$fp" == *'(ED25519)' ]] || die '需要 Ed25519 公钥。'
+fp=$(printf '%s\n' "$pub" | ssh-keygen -E sha256 -lf -) || die '认不出这个公钥。'
+[[ "$fp" == *'(ED25519)' ]] || die '公钥类型不对，要 Ed25519 类型的。'
 home="/home/$user"
 state=/var/lib/cindy-personal-ssh
 marker="$state/$user"
-printf '\n准备普通用户 %s\n请与本人核对此公钥指纹\n%s\n' "$user" "$fp"
-printf '仅为你认可的用户开通。此账号能登录 Linux，需信任该用户。确认请输入 YES  ' >/dev/tty
-IFS= read -r approved </dev/tty || die '没有确认。'
-[[ "$approved" == YES ]] || die '已取消，未创建账号。'
-[[ ! -L "$state" ]] || die '状态目录异常。'
+printf '\n要开通的账号：%s\n请和对方核对公钥指纹：\n%s\n' "$user" "$fp"
+# CINDY_PROMPT approved
+printf '这个账号能登录服务器，只给信得过的人开通。指纹对上了，就输入 YES（大写）  ' >/dev/tty
+IFS= read -r approved </dev/tty || die '没有输入，已经停下。'
+[[ "$approved" == YES ]] || die '已取消，没有开通账号。'
+[[ ! -L "$state" ]] || die '保存记录的文件夹有问题。'
 if [[ ! -e "$state" ]]; then install -d -m 700 -o root -g root "$state"; fi
-[[ -d "$state" && "$(stat -c %u:%a "$state")" == 0:700 ]] || die '状态目录的所有者或权限异常。'
+[[ -d "$state" && "$(stat -c %u:%a "$state")" == 0:700 ]] || die '保存记录的文件夹权限不对。'
 exec 9>"$state/provision.lock"
-flock -n 9 || die '另一个安装正在运行，请稍后重试。'
+flock -n 9 || die '另一次开通还没做完，请稍后再试。'
 if getent passwd "$user" >/dev/null; then
-  [[ -f "$marker" && ! -L "$marker" && "$(stat -c %u:%a "$marker")" == 0:600 ]] || die '同名用户已存在且非本脚本创建，停止。'
+  [[ -f "$marker" && ! -L "$marker" && "$(stat -c %u:%a "$marker")" == 0:600 ]] || die '已经有同名账号，而且不是这个脚本开通的，已经停下。'
   uid=$(id -u "$user")
-  [[ "$uid" -ne 0 && "$(<"$marker")" == "$uid $pub" ]] || die '已有用户或公钥不同，停止。'
-  [[ "$(getent passwd "$user" | cut -d: -f6)" == "$home" ]] || die '主目录已变更。'
-  echo '本人账号已建立，继续检查，不覆盖已有公钥。'
+  [[ "$uid" -ne 0 && "$(<"$marker")" == "$uid $pub" ]] || die '已有的账号或公钥不一样，已经停下。'
+  [[ "$(getent passwd "$user" | cut -d: -f6)" == "$home" ]] || die '这个账号的文件夹位置变过了。'
+  echo '账号以前已经开通，继续检查，不会覆盖原来的公钥。'
 else
-  [[ ! -e "$home" && ! -L "$home" && ! -e "$marker" && ! -L "$marker" ]] || die '发现已有主目录或记录，停止。'
-  if getent group "$user" >/dev/null; then die '同名组已存在。'; fi
+  [[ ! -e "$home" && ! -L "$home" && ! -e "$marker" && ! -L "$marker" ]] || die '已经有同名的文件夹或记录，已经停下。'
+  if getent group "$user" >/dev/null; then die '已经有同名的用户组。'; fi
   useradd -m -d "$home" -U -s /bin/bash "$user"
   uid=$(id -u "$user")
-  [[ "$uid" -ne 0 ]] || die '需要普通用户。'
+  [[ "$uid" -ne 0 ]] || die '要用普通账号，不能是 root。'
   printf '%s %s\n' "$uid" "$pub" > "$marker"
   chmod 600 "$marker"
   chmod 700 "$home"
 fi
-[[ -d "$home" && ! -L "$home" && "$(stat -c %u:%a "$home")" == "$uid:700" ]] || die '请核实用户主目录的所有者和权限。'
+[[ -d "$home" && ! -L "$home" && "$(stat -c %u:%a "$home")" == "$uid:700" ]] || die '这个账号的文件夹权限不对，请检查。'
 if ! command -v curl >/dev/null || ! command -v xz >/dev/null || [[ ! -s /etc/ssl/certs/ca-certificates.crt ]]; then
   apt-get update
   DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ca-certificates curl xz-utils
@@ -73,29 +75,29 @@ umask 077
 cd "$HOME"
 [[ "$(id -u)" -ne 0 && "$(id -un)" == "$USER" ]]
 mkdir -p .local/bin .local/share/cindy-setup .ssh
-[[ ! -L .ssh && ! -L .ssh/authorized_keys ]] || { echo 'SSH 目录或文件为链接，停止。'; exit 1; }
+[[ ! -L .ssh && ! -L .ssh/authorized_keys ]] || { echo 'SSH 文件夹或文件是快捷链接，已经停下。'; exit 1; }
 chmod 700 .ssh
 auth="no-agent-forwarding,no-port-forwarding,no-X11-forwarding,no-user-rc $PUB"
 if [[ -e .ssh/authorized_keys ]]; then
-  [[ -f .ssh/authorized_keys && "$(<.ssh/authorized_keys)" == "$auth" ]] || { echo '已有公钥配置不同，停止。'; exit 1; }
+  [[ -f .ssh/authorized_keys && "$(<.ssh/authorized_keys)" == "$auth" ]] || { echo '原来的公钥设置不一样，已经停下。'; exit 1; }
 fi
 fetch() { curl -fsSL --proto '=https' --proto-redir '=https' --retry 2 --connect-timeout 20 --max-time 360 "$1" -o "$2"; }
 bin="$HOME/.local/bin"
 export PATH="$bin:$PATH"
 good_node() { [[ -x "$1" ]] && "$1" -e 'process.exit(Number(process.versions.node.split(".")[0])>=22?0:1)'; }
 if ! good_node "$bin/node"; then
-  [[ ! -e "$bin/node" && ! -L "$bin/node" ]] || { echo '用户目录已有不可用的 Node，停止。'; exit 1; }
+  [[ ! -e "$bin/node" && ! -L "$bin/node" ]] || { echo '账号里的 Node 用不了，已经停下。'; exit 1; }
   if good_node /usr/bin/node; then
     ln -s /usr/bin/node "$bin/node"
   elif good_node /usr/local/bin/node; then
     ln -s /usr/local/bin/node "$bin/node"
   else
-    echo '安装个人 Node.js 24，保留系统版本。'
+    echo '正在给这个账号安装 Node.js 24，系统里原来的版本不动。'
     (
       cd .local/share/cindy-setup
       fetch https://nodejs.org/dist/latest-v24.x/SHASUMS256.txt SHASUMS256.txt
       read -r digest archive < <(awk -v arch="$ARCH" '{sub(/^\*/, "", $2)} $2 ~ ("^node-v24\\.[0-9]+\\.[0-9]+-linux-" arch "\\.tar\\.xz$") {print $1, $2;exit}' SHASUMS256.txt) ||
-        { echo '未能在官方校验清单中找到对应系统的 Node.js 24。'; exit 1; }
+        { echo '官方清单里没有找到适合这台服务器的 Node.js 24。'; exit 1; }
       [[ "$digest" =~ ^[a-f0-9]{64}$ && "$archive" =~ ^node-v24\.[0-9]+\.[0-9]+-linux-(arm64|x64)\.tar\.xz$ ]]
       version=${archive#node-}
       version=${version%%-linux-*}
@@ -111,7 +113,7 @@ fi
 good_node "$bin/node"
 "$bin/node" --version
 if [[ ! -x "$bin/claude" ]]; then
-  echo '在新用户目录安装官方 Claude Code 稳定版。'
+  echo '正在给这个账号安装官方的 Claude Code。'
   fetch https://claude.ai/install.sh .local/share/cindy-setup/install-claude.sh
   bash .local/share/cindy-setup/install-claude.sh stable </dev/null
 fi
@@ -122,7 +124,7 @@ fi
 [[ "$(<.ssh/authorized_keys)" == "$auth" ]]
 chmod 600 .ssh/authorized_keys
 CINDY_USER_SCRIPT
-printf '\n服务器已就绪。主机指纹如下。\n'
+printf '\n服务器已经准备好。服务器指纹：\n'
 ssh-keygen -E sha256 -lf "$hostkey"
-printf '\n只把下面这整行通过可信渠道回给对应朋友。\n\nCINDY-OK %s %s\n\n' "$user" "$hkey"
+printf '\n把下面这一整行私下发给对方。\n\nCINDY-OK %s %s\n\n' "$user" "$hkey"
 CINDY_ADMIN_SCRIPT

@@ -26,7 +26,7 @@ function state(dir=root(),route){
       const record=x=>x&&typeof x==='object'&&!Array.isArray(x);
       if(db.schema===1&&record(db.projects)&&Array.isArray(db.ledger)&&record(db.usage))return db;
     }catch{}
-    throw new Notice('本机记录读取失败，未覆盖原数据。请在设置中检查。');
+    throw new Notice('读不出这台电脑上的记录，原来的数据没有动。请到设置里检查。');
   }
   async function change(fn){
     fs.mkdirSync(dir,{recursive:true,mode:0o700});
@@ -42,7 +42,7 @@ function state(dir=root(),route){
         await nap(20+Math.random()*20);
       }
     }
-    if(!held)throw new Notice('本机用量记录忙，请重试。');
+    if(!held)throw new Notice('用量记录正在使用，请再试一次。');
     try{
       const db=read();
       db.trackingSince??=Date.now();
@@ -54,7 +54,7 @@ function state(dir=root(),route){
   // 从当前真实目录逐级向上核对。较近的单独授权、撤销和失效记录不能被更宽的授权覆盖。
   function resolveGrant(db,project,account,parentOnly=false){
     const denied=issue=>({grant:null,issue});
-    const changed=()=>denied('项目目录身份已变化，请重新选择目录并授权。');
+    const changed=()=>denied('项目文件夹有变化，可能被移动或换过。请到「项目授权」重新选择。');
     try{
       const current=folderId(project.real);
       if(current.key!==project.key)return changed();
@@ -65,17 +65,17 @@ function state(dir=root(),route){
           if(dir===path.dirname(dir))break;
           continue;
         }
-        if(db.blockedInheritance?.[hash(normalized)])return denied('此目录或上级目录曾撤销授权，不自动继承。请单独重新授权。');
+        if(db.blockedInheritance?.[hash(normalized)])return denied('这个文件夹或上一层以前取消过使用 Claude。想用的话，请到「项目授权」重新选择它。');
         if(names.has(normalized)){
           const key=inherited?folderId(dir).key:current.key;
           const p=db.projects[key];
           if(!p||p.name.toLowerCase()!==normalized)return changed();
-          if(p.epoch!==management.epoch())return denied('主控授权状态已变化，请重新授权项目。');
-          if(!siteOK(p.site))return denied('原顾问连接无效，请重新检查连接。');
-          if(!validRole(p.ccRole,p.site))return denied('Claude 角色无效，请重新核对项目授权。');
-          if(inherited&&p.includeSubdirs!==true)return denied('上级目录已授权，但没有勾选「包含子目录」。请单独授权当前项目，或重新选择上级目录并勾选后确认。');
-          if(p.account!==account)return denied('已授权的 DeepSeek 账号与当前对话不同。请切回原账号或用当前账号重新授权。');
-          if(inherited&&privatePath(current.real))return denied('私密目录不继承上级授权。');
+          if(p.epoch!==management.epoch())return denied('主控电脑改了规则，请到「项目授权」重新设置这个项目。');
+          if(!siteOK(p.site))return denied('原来的 Claude 连接不能用了，请重新检查。');
+          if(!validRole(p.ccRole,p.site))return denied('由谁干活的设置有误，请到「项目授权」重新设置。');
+          if(inherited&&p.includeSubdirs!==true)return denied('上一层文件夹可以用 Claude，但没有勾选「里面的子文件夹也这样设置」。请单独设置这个项目，或者重新选择上一层文件夹并勾上。');
+          if(p.account!==account)return denied('这个项目设置时用的是另一个 DeepSeek 账号。请换回那个账号，或者用现在的账号重新设置。');
+          if(inherited&&privatePath(current.real))return denied('私密文件夹不会跟着上一层的设置走。');
           return {grant:{...p,key,inherited,...(personal(db)?{limit:'unlimited'}:{})},issue:''};
         }
         if(dir===path.dirname(dir))break;
@@ -89,10 +89,10 @@ function state(dir=root(),route){
           return {grant:{name:current.real,key:current.key,site,account,rev,model:'sonnet',
             ccRole:'lead',literature:true,automatic:true,limit:'unlimited'},issue:''};
         }
-        return {grant:null,issue:'个人 SSH 尚未配对或连接不可用。',unpaired:true};
+        return {grant:null,issue:'还没连好你自己的服务器，或者现在连不上。',unpaired:true};
       }
     }catch(e){if(e instanceof Notice)throw e;return changed();}
-    return denied('当前项目还没授权给 Claude。');
+    return denied('这个项目还不能用 Claude。');
   }
   const inspectGrant=(project,account)=>resolveGrant(read(),project,account);
   const valid=(project,account)=>inspectGrant(project,account).grant;
@@ -104,23 +104,48 @@ function state(dir=root(),route){
     return {name:p.name,model:p.model,site:p.site==='irvine'?'irvine':'ssh',limit:p.limit,literature:p.literature===true,...(p.ccRole?{ccRole:p.ccRole}:{}),
       rev:p.rev,directRev:direct?.rev??null,account};
   }
-  const inherit=(project,account,choice)=>change(db=>{
+  // Snapshot only this path and its ancestors. A slow account/model check must
+  // not resurrect a grant revoked in another panel, or block an unrelated edit.
+  function grantStamp(project,db=read()){
+    const scope=[project.key,management.epoch(),personal(db),db.grantEdits?.[project.key]];
+    const byName=new Map(Object.values(db.projects).map(p=>[p.name.toLowerCase(),p.rev]));
+    for(let dir=project.real.toLowerCase();;dir=path.dirname(dir)){
+      const id=hash(dir);
+      scope.push([byName.get(dir),db.blockedInheritance?.[id],db.grantEdits?.[id]]);
+      if(dir===path.dirname(dir))break;
+    }
+    return hash(JSON.stringify(scope));
+  }
+  function recordEdit(db,name){
+    db.grantVersion=integer(db.grantVersion)+1;
+    // Revoking twice, or returning to the original parent grant, can look identical
+    // to a pending selection. Record the revision without persisting additional paths.
+    db.grantEdits??={};db.grantEdits[hash(name.toLowerCase())]=db.grantVersion;
+  }
+  function checkSelection(db,project,selection){
+    if(folderId(project.real).key!==project.key)throw new Notice('文件夹有变化，请重新选择。');
+    if(selection&&(Date.now()>selection.until||selection.stamp!==grantStamp(project,db)))
+      throw new Notice('选择已经过期，或者项目授权有变化。请重新选择文件夹。');
+    recordEdit(db,project.real);
+  }
+  const inherit=(project,account,choice,selection)=>change(db=>{
+    checkSelection(db,project,selection);
     const current=parentChoice(project,account,db);
     if(!current||!choice||current.rev!==choice.rev||current.directRev!==choice.directRev||account!==choice.account)
-      throw new Notice('上级或当前项目授权已变化，请重新选择并核对。');
+      throw new Notice('这个项目或上一层文件夹的设置有变化，请重新选择。');
     delete db.projects[project.key];
     delete db.blockedInheritance?.[hash(project.real.toLowerCase())];
-    if(resolveGrant(db,project,account).grant?.rev!==current.rev)throw new Notice('无法确认继承范围，原记录未改动。');
+    if(resolveGrant(db,project,account).grant?.rev!==current.rev)throw new Notice('没法确认子文件夹该用哪个设置，原来的设置没有动。');
   });
-  async function grant(project,account,model,limit,site='irvine',includeSubdirs=false,literature=false,ccRole='text'){
-    if(!siteOK(site))throw new Notice('顾问连接无效。');
-    if(typeof includeSubdirs!=='boolean'||(includeSubdirs&&privatePath(project.real)))throw new Notice('子目录授权范围无效。');
-    if(ccRole!=='text'&&privatePath(project.real))throw new Notice('私密目录不能启用 CC 角色。');
-    if(!validRole(ccRole,site))throw new Notice('CC 联网与主导仅支持个人 SSH。');
-    if(typeof literature!=='boolean')throw new Notice('调研设置无效。');
-    if(!/^(sonnet|opus|haiku|fable)$/.test(model)||!limitOK(limit)||!account)throw new Notice('请选择有效模型，设置每天 1–100 次或勾选「每日不限次」。');
+  async function grant(project,account,model,limit,site='irvine',includeSubdirs=false,literature=false,ccRole='text',selection){
+    if(!siteOK(site))throw new Notice('Claude 连接不能用。');
+    if(typeof includeSubdirs!=='boolean'||(includeSubdirs&&privatePath(project.real)))throw new Notice('子文件夹的设置有误。');
+    if(ccRole!=='text'&&privatePath(project.real))throw new Notice('私密文件夹不能让 Claude 干活。');
+    if(!validRole(ccRole,site))throw new Notice('要让 Claude 干活或上网，得连接你自己的服务器。');
+    if(typeof literature!=='boolean')throw new Notice('查资料的设置有误。');
+    if(!/^(sonnet|opus|haiku|fable)$/.test(model)||!limitOK(limit)||!account)throw new Notice('请选一个能用的模型，再设置每天 1 到 100 次，或者不限次数。');
     return change(db=>{
-      if(folderId(project.real).key!==project.key)throw new Notice('目录已变化，请重新选择。');
+      checkSelection(db,project,selection);
       delete db.blockedInheritance?.[hash(project.real.toLowerCase())];
       delete db.recentPersonal?.[project.key];
       db.projects[project.key]={name:project.real,account,site,model,limit,includeSubdirs,literature:literature||ccRole!=='text',...(ccRole!=='text'?{ccRole}:{}),rev:randomUUID(),epoch:management.epoch()};
@@ -128,24 +153,35 @@ function state(dir=root(),route){
   }
   const revoke=key=>change(db=>{
     const p=db.projects[key]||db.recentPersonal?.[key];
-    if(!p)return;
+    if(!p){
+      // A second window can still show a project just revoked in the first.
+      // Its cancellation also invalidates a pending re-grant for that project.
+      if(db.grantEdits?.[key]){
+        db.grantVersion=integer(db.grantVersion)+1;
+        db.grantEdits[key]=db.grantVersion;
+      }
+      return false;
+    }
+    recordEdit(db,p.name);
+    db.grantEdits[key]=db.grantVersion;
     delete db.recentPersonal?.[key];
     const name=p.name.toLowerCase();
     delete db.projects[key];
     if(!Object.values(db.projects).some(x=>x.name.toLowerCase()===name)){
       db.blockedInheritance??={};db.blockedInheritance[hash(name)]=true;
     }
+    return true;
   });
   async function reserve(project,account,unique,model){
     return change(db=>{
       const p=resolveGrant(db,project,account).grant;
-      if(!p)throw new Notice('该项目未授权或授权已变更。');
+      if(!p)throw new Notice('这个项目还没授权，或者授权已变更，请到「项目授权」重新设置。');
       const day=today(),rows=db.ledger.filter(r=>r.day===day&&r.status!=='not-sent');
       if(rows.some(r=>r.project===project.key&&r.digest===unique&&
         (!personal(db)||(r.status==='reserved'&&Date.now()-r.ts<1800000))))
-        throw new Notice(personal(db)?'相同请求正在进行中，请等待当前回执。':'今天已提交相同问题和材料，不重复发送。');
-      if(!limitOK(p.limit))throw new Notice('项目每日上限无效，请重新确认项目授权。');
-      if(p.limit!=='unlimited'&&rows.filter(r=>(r.budgetKey??r.project)===p.key).length>=p.limit)throw new Notice('今天的项目顾问预算已用完。');
+        throw new Notice(personal(db)?'同样的问题正在问，请等结果出来。':'今天已经问过一样的问题，没有重复发送。');
+      if(!limitOK(p.limit))throw new Notice('每天的次数设置有误，请到「项目授权」重新设置。');
+      if(p.limit!=='unlimited'&&rows.filter(r=>(r.budgetKey??r.project)===p.key).length>=p.limit)throw new Notice('这个项目今天问 Claude 的次数用完了。');
       const job=randomUUID().replaceAll('-','');
       model??=p.model;
       // History for the revoke button only. This map never grants access.
@@ -186,7 +222,7 @@ function state(dir=root(),route){
       add(db,r.day,'claude',r.model,usage,r.site);
     }
   });
-  function summary(){
+  function summary(panel=false){
     const db=read(),day=today(),rows=db.ledger.filter(r=>r.day===day&&r.status!=='not-sent');
     const last=db.ledger.at(-1),epoch=management.epoch(),owner=personal(db);
     const visible=Object.entries(db.projects).filter(([,p])=>p.epoch===epoch);
@@ -199,19 +235,19 @@ function state(dir=root(),route){
       }
       if(!hidden)visible.push([key,{...p,ccRole:'lead',automatic:true}]);
     }
-    return {day,last:last?{ts:last.ts,status:last.status,code:last.code,site:last.site==='irvine'?'irvine':'ssh'}:null,projects:visible.map(([key,p])=>({key,...(p.automatic?{automatic:true}:{}),name:p.name,limit:owner?'unlimited':p.limit,
+    return {...(panel?{grantVersion:integer(db.grantVersion)}:{}),day,last:last?{ts:last.ts,status:last.status,code:last.code,site:last.site==='irvine'?'irvine':'ssh'}:null,projects:visible.map(([key,p])=>({key,...(p.automatic?{automatic:true}:{}),name:p.name,limit:owner?'unlimited':p.limit,
       ...(p.includeSubdirs===true?{includeSubdirs:true}:{}),...(p.literature===true?{literature:true}:{}),...(p.ccRole?{ccRole:p.ccRole}:{}),
       model:p.model,site:p.site==='irvine'?'irvine':'ssh',used:rows.filter(r=>(r.budgetKey??r.project)===key).length})),
       usage:Object.values(db.usage).filter(row=>row.day===day),unknown:rows.filter(r=>r.status!=='ok').length};
   }
-  const sessionFile=id=>{if(!/^[0-9a-f]{8}-[0-9a-f-]{27}$/.test(id))throw new Notice('无效会话。');return path.join(dir,'sessions',id+'.dat');};
+  const sessionFile=id=>{if(!/^[0-9a-f]{8}-[0-9a-f-]{27}$/.test(id))throw new Notice('找不到这个任务。');return path.join(dir,'sessions',id+'.dat');};
   async function saveSession(session,{createOnly=false}={}){
     const {id,project,account,history,model}=session;
     const target=sessionFile(id),body=await seal(JSON.stringify({id,project:project.key,account,history,model,...(session.taskLimits?{taskLimits:session.taskLimits}:{}),solo:session.solo===true}));
     if(!createOnly)return atomic(target,body);
     const parent=path.dirname(target);
     fs.mkdirSync(parent,{recursive:true,mode:0o700});
-    if(fs.lstatSync(parent).isSymbolicLink())throw new Notice('不支持链接形式的保存目录。');
+    if(fs.lstatSync(parent).isSymbolicLink())throw new Notice('保存记录的文件夹是快捷链接，不能用。');
     fs.writeFileSync(target,body,{flag:'wx',mode:0o600});
   }
   async function loadSession(id,project,account,{allowMissing=false}={}){
@@ -226,9 +262,9 @@ function state(dir=root(),route){
     try{data=JSON.parse(await unseal(encrypted));}
     catch(e){
       if(e.code!=='UNSEAL_FAILED'&&!(e instanceof SyntaxError))throw e;
-      throw new Notice('会话存档已损坏或当前 Windows 用户无法解密，未覆盖原记录。');
+      throw new Notice('对话记录打不开，可能是损坏了，或者换了 Windows 账号。原来的记录没有动。');
     }
-    if(data?.id!==id||data.project!==project.key||data.account!==account||!Array.isArray(data.history))throw new Notice('请用原项目和原账号继续任务。');
+    if(data?.id!==id||data.project!==project.key||data.account!==account||!Array.isArray(data.history))throw new Notice('请用原来的项目和账号接着做这个任务。');
     return data;
   }
   async function usageReport(raw){
@@ -254,7 +290,7 @@ function state(dir=root(),route){
   }
   const consent=key=>change(db=>{
     if(key===null){delete db.probe;return;}
-    if(!/^[a-f0-9]{64}$/.test(key)||!db.projects[key])throw new Notice('请先授权独立测试项目。');
+    if(!/^[a-f0-9]{64}$/.test(key)||!db.projects[key])throw new Notice('请先到「项目授权」设置一个专门用来测试的项目。');
     db.probe={key,rev:db.projects[key].rev};
   });
   const claim=id=>change(db=>{
@@ -267,6 +303,6 @@ function state(dir=root(),route){
       sites:[...new Set(Object.values(db.projects).filter(p=>p.epoch===epoch).map(p=>p.site==='irvine'?'irvine':'ssh'))]};
   }
   const settled=(project,job)=>read().ledger.some(r=>r.project===project.key&&r.job===job&&r.status==='ok');
-  return {get personal(){return personal(read());},management,settled,presence,probe,consent,claim,quota:recordQuota,report:usageReport,valid,inspectGrant,parentChoice,inherit,grant,revoke,reserve,finish,recordDS,summary,saveSession,loadSession};
+  return {get personal(){return personal(read());},management,settled,presence,probe,consent,claim,quota:recordQuota,report:usageReport,valid,inspectGrant,parentChoice,grantStamp,inherit,grant,revoke,reserve,finish,recordDS,summary,saveSession,loadSession};
 }
 module.exports={state,personalState};

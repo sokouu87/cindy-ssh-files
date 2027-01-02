@@ -35,23 +35,23 @@ async function lookup(){
   }finally{await reader.cancel();}
 }
 async function request(view,probe=route,web=lookup){
-  if(view.stage!=='reply'||view.busy)pair.stop('请在新机生成公钥后再检测。');
+  if(view.stage!=='reply'||view.busy)pair.stop('请先在新电脑上生成公钥，再检查网络。');
   const pub=pair.publicLine(view.publicKey);
-  if(pub.user!==view.user)pair.stop('新机账号不一致，请刷新。');
+  if(pub.user!==view.user)pair.stop('新电脑的账号对不上，请刷新。');
   const {address,port}=pair.invitation('CINDY-INVITE '+view.address+' '+view.port);
   const [r,w]=await Promise.allSettled([probe(address),web()]);
   const via=routes.includes(r.value)?r.value:'UNKNOWN',ip=candidate(w.value)?w.value:'-';
   return {line:['CINDY-REQUEST',address,port,via,ip,pub.publicKey].join(' '),via,ip};
 }
 function inspect(input,host,port){
-  if(typeof input!=='string'||input.length>512||/[\r\n\0]/.test(input.trim()))pair.stop('请粘贴一行申请或公钥。');
+  if(typeof input!=='string'||input.length>512||/[\r\n\0]/.test(input.trim()))pair.stop('请粘贴新电脑发来的那一行申请或公钥。');
   const words=input.trim().split(/[ \t]+/);
   if(words[0]!=='CINDY-REQUEST')return pair.provision(input);
   const [,address,num,via,ip,...key]=words;
-  if(words.length!==8||!routes.includes(via)||ip!=='-'&&!candidate(ip))pair.stop('申请格式或出口 IP 无效，请重新生成。');
+  if(words.length!==8||!routes.includes(via)||ip!=='-'&&!candidate(ip))pair.stop('申请的格式或 IP 不对，请在新电脑上重新生成。');
   const target=pair.invitation('CINDY-INVITE '+address+' '+num);
-  if(!host)pair.stop('请先在上方指定你管理的服务器。');
-  if(target.address.toLowerCase()!==host.trim().toLowerCase()||target.port!==Number(port))pair.stop('申请与上方服务器或端口不一致，已停止。');
+  if(!host)pair.stop('请先在上面填好你管理的服务器。');
+  if(target.address.toLowerCase()!==host.trim().toLowerCase()||target.port!==Number(port))pair.stop('申请里的服务器或端口和上面填的不一样，已经停下。');
   const pub=pair.provision(key.join(' '));
   return {...pub,address,port:target.port,via,ip};
 }

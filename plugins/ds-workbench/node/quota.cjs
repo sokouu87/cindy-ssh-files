@@ -29,27 +29,27 @@ function save(db,p,now){
   const samples=db.samples??=[];
   const last=samples.at(-1);
   if(p.action==='undo'){
-    if(!last||last.ts!==p.ts)throw new Notice('读数已变化，请刷新核对。');
+    if(!last||last.ts!==p.ts)throw new Notice('数字有变化，请刷新看看。');
     samples.pop();return;
   }
   if(p.action==='weights'){
     const weights={};
     for(const k of Object.keys(defaults)){
       const v=p.weights?.[k];
-      if(!Number.isFinite(v)||v<0.01||v>100)throw new Notice('每项权重应为 0.01 至 100 的数字。');
+      if(!Number.isFinite(v)||v<0.01||v>100)throw new Notice('每项比例要填 0.01 到 100 的数字。');
       weights[k]=v;
     }
     db.weights=weights;return;
   }
   const {ts,reset,used}=p;
   if(p.action!=='record'||!validTime(ts)||!validTime(reset)||ts>now||reset<=now||reset-ts>WEEK||
-     !Number.isFinite(used)||used<0||used>100)throw new Notice('请核对已用百分比和时间。采集不能晚于现在，重置必须在采集后七天内且尚未到期。');
-  if(last&&ts<=last.ts)throw new Notice('已有相同或更新读数，未重复记录。');
+     !Number.isFinite(used)||used<0||used>100)throw new Notice('请检查百分比和时间。查看时间不能晚于现在，重置时间要在查看之后的七天以内，而且还没到。');
+  if(last&&ts<=last.ts)throw new Notice('已经有一样的或更新的数字，这次没有保存。');
   if(last&&ts<last.reset&&(last.reset!==reset||used<last.used))
-    throw new Notice('同一窗口的重置时间必须一致，已用比例不能倒退。请核对或撤销上次读数。');
-  if(last&&ts>=last.reset&&reset-WEEK<last.reset)throw new Notice('新旧窗口重叠，请核对重置时间。');
+    throw new Notice('同一个周期里，重置时间要一样，百分比也不能变小。请检查一下，或者撤销上次填的。');
+  if(last&&ts>=last.reset&&reset-WEEK<last.reset)throw new Notice('和上一个周期的时间重叠了，请检查重置时间。');
   if(!last||last.reset!==reset)samples.length=0;
-  if(samples.length>=512)throw new Notice('本周已保存 512 条读数。');
+  if(samples.length>=512)throw new Notice('本周已经填了 512 次，不能再填了。');
   samples.push({ts,reset,used,clean:!!samples.length&&p.clean===true});
 }
 function score(e,w){
@@ -58,8 +58,8 @@ function score(e,w){
 function estimate(db,here,now){
   const samples=db.samples||[],latest=samples.at(-1),weights=db.weights||defaults;
   const base={latest,weights,defaults,samples:samples.length,intervals:[],devices:[]};
-  if(!latest)return {...base,reason:'尚未录入官方读数。'};
-  if(now>=latest.reset)return {...base,reason:'上个窗口已重置，请录入新窗口读数。',expired:true};
+  if(!latest)return {...base,reason:'还没填官方数字。'};
+  if(now>=latest.reset)return {...base,reason:'额度已经重置，请填新的数字。',expired:true};
   const start=latest.reset-WEEK;
   const devices=[here,...Object.values(db.quotaPeers||{})].map(x=>{
     const events=x.history?.events||[];
@@ -70,21 +70,21 @@ function estimate(db,here,now){
   let covered=0;
   for(let i=1;i<samples.length;i++){
     const a=samples[i-1],b=samples[i],delta=b.used-a.used;
-    let reason=!b.clean?'未确认独占使用或存在其他来源':b.ts-a.ts>DAY?'两次采集间隔超过 24 小时':!delta?'读数无可分辨增量':'';
+    let reason=!b.clean?'没有确认只有这些电脑在用，或者别处也用过':b.ts-a.ts>DAY?'两次填写隔了超过 24 小时':!delta?'两次的数字没有变化':'';
     const shares=devices.map(d=>{
-      if(!d.from||d.from>a.ts||d.ts<b.ts)reason||='设备快照或记录未覆盖整个区间';
+      if(!d.from||d.from>a.ts||d.ts<b.ts)reason||='有的电脑缺少这段时间的用量';
       let weight=0,raw=0;
       for(const e of d.events){
         if(e[0]>b.ts||(e[1]&&e[1]<=a.ts))continue;
         if(e[2]==='?'||e[0]<=a.ts||e[1]>b.ts){
-          reason||='存在旧账、未知回执或跨采集点请求';continue;
+          reason||='有旧记录、结果不明的提问，或者正好跨过填写时间的提问';continue;
         }
         weight+=score(e,weights);raw+=e[3]+e[4]+e[5]+e[6];
       }
       return {weight,raw};
     });
     const total=shares.reduce((n,x)=>n+x.weight,0),raw=shares.reduce((n,x)=>n+x.raw,0);
-    if(!total)reason||='没有可核对的 Claude 回执';
+    if(!total)reason||='这段时间没有用过 Claude 的记录';
     if(!reason){
       covered+=delta;
       shares.forEach((s,j)=>{
@@ -101,10 +101,10 @@ function estimate(db,here,now){
   base.devices=devices.map(({events,weighted,...d})=>({...d,share:total?weighted/total:null,
     points:covered&&!stale?d.points:null}));
   const usable=base.intervals.filter(x=>!x.reason);
-  const confidence=!covered||stale?'暂不可估':usable.length===base.intervals.length&&
+  const confidence=!covered||stale?'还估不出来':usable.length===base.intervals.length&&
     usable.every(x=>x.delta>=2)&&devices.every(d=>d.variation<0.5)?'中等':'较低';
   return {...base,start,stale,covered,confidence,unassigned:Math.max(0,latest.used-covered),
-    reason:stale?'读数超过 24 小时，请更新后再估算。':samples.length<2?'需要同一窗口的第二次读数。':
-      !covered?'没有足够依据分摊，请查看依据。':''};
+    reason:stale?'数字是 24 小时以前填的，请填新的再估算。':samples.length<2?'要在同一个周期里再填一次才能估算。':
+      !covered?'资料不够，没法分到每台电脑，原因可以看下面的说明。':''};
 }
 module.exports={history,checkHistory,save,estimate,WEEK,validCount};

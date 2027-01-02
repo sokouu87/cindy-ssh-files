@@ -4,15 +4,15 @@ const {isDeepStrictEqual}=require('node:util');
 const webNames=['WebSearch','WebFetch'];
 const limits={research:16,references:24,lead:36,plan:16};
 function cliModel(model,exact){
-  if(!['sonnet','opus','haiku'].includes(model))throw new Notice('不支持该模型。');
+  if(!['sonnet','opus','haiku'].includes(model))throw new Notice('不支持这个模型。');
   if(exact===undefined)return model;
   const parts=typeof exact==='string'&&/^claude-(opus|sonnet|haiku)-[1-9]\d?(?:-\d{1,2})?$/.exec(exact);
-  if(!parts||parts[1]!==model)throw new Notice('模型版本无效。');
+  if(!parts||parts[1]!==model)throw new Notice('模型版本不对。');
   return exact;
 }
 function cli(model,effort,cc,exact){
   const plan=cc.mode==='plan',references=cc.mode==='references',research=cc.mode==='research'||references;
-  if(!Object.hasOwn(limits,cc.mode)||!['high','medium','low'].includes(effort))throw new Notice('CC 参数无效。');
+  if(!Object.hasOwn(limits,cc.mode)||!['high','medium','low'].includes(effort))throw new Notice('给 Claude 的设置不对。');
   const role=research?
     'Lead the literature search. You MUST use WebSearch, then use WebFetch on primary sources when accessible. Do not use Crossref as your source. Return ONLY JSON: {"summary":"findings and limitations","papers":[{"title":"exact published title","year":2023,"doi":"10.xxxx/xxx","source":"exact https URL from a web result"}]}. List up to five relevant papers. Use real metadata only, no guesses. Empty papers if unavailable. DS verifies independently.':
     'You are Claude Code leading this task on the user Windows PC via the cindy tools. Inspect the relevant files yourself. For coding, reproduce problems, implement focused edits, run the relevant tests, inspect the resulting diff and report what actually passed. For file work, preserve exact names, text and encodings. Prefer batch_files when available for copying, moving or renaming files. Explain the scope and report the recovery path. For a full restore use batch_files with operation restore and only the manifest path. Use PowerShell on Windows. Require concrete receipts before claiming success. Finish in the user language. Read project instructions when relevant. Never delegate your whole task. '+
@@ -105,11 +105,11 @@ function session(req,guard){
     return cc.personal&&(cc.mode==='lead'||cc.mode==='plan')&&table.size>0&&setupStarted&&!worked&&!synthetic;
   }
   function toolsUnavailable(){
-    throw Object.assign(new Notice('请求已发送给 Claude，可能消耗订阅用量。Cindy 本机工具连接未完成，尚未执行本机操作或联网搜索。'),
+    throw Object.assign(new Notice('已经发给 Claude，可能会算用量。但没能连上这台电脑的工具，还没有动任何文件，也没有上网搜索。'),
       {code:'CC_TOOLS_UNAVAILABLE',canUseDS:true});
   }
-  const mismatch=()=>{throw new Notice('未核实指定的 '+req.exact+'，CC 已停止。请核对工具记录，未重发。');};
-  const wrong=()=>{throw new Notice('CC 工具协议或身份未通过校验，本轮已停止，未自动重试。');};
+  const mismatch=()=>{throw new Notice('没法确认用的是不是你指定的 '+req.exact+'，Claude 已经停下。请看看执行记录，未重发。');};
+  const wrong=()=>{throw new Notice('Claude 那边的连接没有通过检查，这次已经停下，没有自动重试。');};
   // One Web tool_use, one local decision, and at most one terminal result per id.
   // Some older clients omit tool_use_id on the permission request. Bind it only
   // when there is exactly one matching open tool call.
@@ -155,7 +155,7 @@ function session(req,guard){
         if(found)web.searches++;
       }
       web.sources=[...new Set([...pages,...sources])].slice(0,100);
-      cc.progress?.('CC 已获得搜索结果 '+web.searches+' 次，读取网页 '+web.fetches+' 次。');
+      cc.progress?.('Claude 搜到结果 '+web.searches+' 次，读取网页 '+web.fetches+' 次。');
     }
   }
   async function exchange(d,signal){

@@ -46,7 +46,7 @@ const openCommand=[
 ].join(';');
 function launch(plan,tools,run=execFile){
   const install=plan.action==='node-install';
-  if(install?(!tools.winget||tools.need!=='node'):(!tools.node||!['pair','finish'].includes(plan.action)))stop('请先检查 Windows 运行环境。');
+  if(install?(!tools.winget||tools.need!=='node'):(!tools.node||!['pair','finish'].includes(plan.action)))stop('请先检查 Windows 上需要的软件有没有装好。');
   const env={...baseEnv(), CINDY_HELPER_KIND:install?'node-install':'setup',
     CINDY_HELPER_BIN:install?winget:tools.node,CINDY_HELPER_ENTRY:runner};
   if(!install)env.CINDY_PUBLIC_PAIRING=JSON.stringify(plan);

@@ -3,239 +3,368 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>DS 智能协作</title>
+<title>工作台</title>
 <link rel="stylesheet" href="panel.css">
 <script src="panel.js" defer></script>
 </head>
 <body>
 <main>
-<header>
-  <div class="brand"><span class="mark" aria-hidden="true"><svg viewBox="0 0 36 36" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M7 10h9a8 8 0 0 1 0 16H7M7 17h9M23 7h5v5m-5 1 5-6"/></svg></span><div><h1>DS 智能协作</h1><p id="build">按项目选择 CC 或 DS 主导</p></div></div>
-  <button class="quiet" data-action="refresh" id="refresh">刷新</button>
-</header>
-<nav aria-label="功能"><button data-tab="desk" aria-selected="true">工作台</button><button data-tab="ssh" aria-selected="false">新机接入</button><button data-tab="grant" aria-selected="false">项目授权</button><button data-tab="usage" aria-selected="false">终端用量</button><button data-tab="control" aria-selected="false">主控</button></nav>
-<div class="notice" role="status" id="notice" tabindex="-1" hidden></div>
+<div class="top">
+<nav aria-label="页面">
+  <button data-tab="desk" id="nav-desk" aria-current="page">工作台</button>
+  <button data-tab="ssh" id="nav-ssh">连接 Claude</button>
+  <button data-tab="grant" id="nav-grant">项目授权</button>
+  <button data-tab="usage" id="nav-usage">用量</button>
+  <button data-tab="invite" id="nav-invite">开通新电脑</button>
+  <button data-tab="control" id="nav-control">主控电脑</button>
+  <button data-tab="help" id="nav-help">说明</button>
+</nav>
+<button class="quiet" data-action="refresh" id="refresh">刷新</button>
+</div>
+<div class="notice" id="notice"></div>
+
 <section id="desk">
+  <h1 tabindex="-1">工作台</h1>
   <article class="hero">
-    <span class="eyebrow">本机项目</span>
-    <h2>要处理哪个项目？</h2>
-    <p>读写本机文件，请选项目所在的文件夹。只聊天或看附件可以跳过。</p>
-    <div class="row projectActions">
-      <button class="primary" data-action="ensureProject" id="openProject"><svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M3 7V5a1 1 0 0 1 1-1h6l2 3h8a1 1 0 0 1 1 1v3M3 7v12h15l4-8H7l-4 8"/></svg><span data-label>从工作台选文件夹</span></button>
-      <button data-action="chooseProject">查找并复制路径</button>
+    <h2>选项目文件夹</h2>
+    <p>要让它改文件，先选好文件夹。只聊天或看附件可以跳过。</p>
+    <div class="row">
+      <button class="primary" data-action="ensureProject" id="openProject"><svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M3 7V5a1 1 0 0 1 1-1h6l2 3h8a1 1 0 0 1 1 1v3M3 7v12h15l4-8H7l-4 8"/></svg><span data-label>选择文件夹</span></button>
+      <button data-action="chooseProject" id="findPath">只查位置</button>
     </div>
-    <p class="small">在侧栏新建或找到任务，不会自动跳转、发送或修改 Claude 授权。新任务可能用其他模型，新目录可能按设置初始化 Git。</p>
-    <div id="projectResult" class="projectResult" role="status" aria-atomic="true" hidden></div>
+    <div id="projectResult" class="projectResult" hidden></div>
     <div id="projectHint" hidden>
-      <label for="projectPath">仅查路径，任务目录未切换</label>
-      <div class="pathRow"><input id="projectPath" readonly dir="ltr"><button data-copy="projectPath">复制路径</button></div>
-      <p class="small">在 Cindy 的文件夹选择窗口中，将路径粘贴到地址栏，按回车后确认。</p>
+      <label for="projectPath">文件夹位置</label>
+      <div class="pathRow"><input id="projectPath" readonly dir="ltr"><button data-copy="projectPath" id="copyPath">复制位置</button></div>
+      <p class="small">只是查位置，没有切换任务。</p>
     </div>
-    <div class="projectSteps">
-      <b>已经写好消息？</b> 在原输入框右上方点「对话」或当前项目名，选已有项目。没找到就点「新建项目」→「选择已有文件夹」。核对文字、附件和模型后再发送。
-    </div>
-    <details class="projectHelp"><summary>手动选项目与常见问题</summary>
-      <p><b>第一次选项目</b>　在「新建」页或原草稿上方，点「对话」→「新建项目」。看到「认识项目」时点「继续新建项目」。</p>
-      <p><b>使用已有文件夹</b>　点「本地文件夹」→「选择已有文件夹」，核对项目目录后点「创建项目」。只填名称会创建新目录。若菜单直接显示「选择其他项目文件夹」，可直接选目录。</p>
-      <p><b>核对目录</b>　点任务输入框下方的目录名，在文件管理器核对完整路径。使用「DS 智能协作」时，单独发「当前项目」可在本机查看目录名。</p>
-      <p><b>创建任务失败</b>　先看侧栏，避免重复创建。若有「返回编辑」，点它核对原稿和附件。检查文件夹能否打开，在「设置 → 模型供应商」检查连接，并在输入框下方选可用模型。</p>
-      <p><b>分支操作失败</b>　先保留改动，查看 Git 状态。使用「新建独立副本」时，检查仓库是否已有提交。只有确定要直接修改原目录时才关闭它。无需重新授权。</p>
-    </details>
   </article>
   <article>
-    <div class="spread"><h2>DeepSeek 连接</h2><span class="badge" id="ready">检测中</span></div>
-    <div class="row"><button class="primary" data-action="dsCheck">检查 DS 连接</button><button data-action="settings">管理 API 账号</button></div>
-    <p class="small" id="dsText">推理经过 DeepSeek API。文件操作、PowerShell 和本轮授权的工具在本机运行。</p>
+    <h2>连接状态</h2>
+    <div class="item"><div><h3>DeepSeek</h3><p id="ready">正在检查</p></div>
+      <div class="row"><button data-action="dsCheck" id="dsCheck">检查 DeepSeek</button><button data-action="settings" id="dsAccount">管理 DeepSeek 账号</button></div></div>
+    <div class="item"><div><h3>Claude</h3><p id="sshState">正在检查</p><p class="small" id="last"></p></div>
+      <button data-go="ssh" id="deskSsh">连接</button></div>
+    <p class="small" id="personalTip"></p>
   </article>
-  <article><div class="spread"><h2>Claude Code 协作</h2><span class="badge" id="grantCount">按项目授权</span></div>
-    <p id="personalTip">个人 SSH 配对后，本机项目默认由 CC 主导。遇阻可向 DS 求助。只想用 DS 时，在任务里写「只用 DS」。</p>
-    <p class="small">任务、附图、近期同项目对话和相关工具结果会发给所用云端模型。代码、文件名、邮箱和编号保留原文。个人模式请求自动审批，实际以 Cindy 当前会话为准。命令使用当前 Windows 用户权限。请只打开可信项目。</p>
-    <div class="item"><div><b>个人 SSH</b><p id="sshState">检查配对中…</p></div><button data-tab="ssh">接入或复查</button></div>
-    <div class="item"><div><b>尔湾 · 已有终端</b><p id="oldState">检查安装中…</p></div><button data-action="old">检测目录</button></div>
-    <p class="small" id="last"></p>
-    <button data-tab="grant" class="wide">项目授权 →</button>
-  </article>
-  <details><summary>怎么试第一轮</summary>
-   <ol><li>先建一个空白项目，试试「只用 DS，新建 hello.py 并运行，告诉我真实输出」。</li>
-   <li>已完成个人 SSH 配对可直接说「用 Opus 5.6 找出测试失败的原因，修好后复跑」。发「顾问状态」可核对本项目分工。</li>
-   <li>输入「不要问 Claude，只检查这个文件」。在本机用量核对没有新增咨询。</li></ol>
-   <p>要先检查再决定，选「计划模式」。要先看操作内容，选「默认权限」。只在可信任务中需要最大权限时，在输入框下方选择「完全访问」。命令可能访问项目外的文件。</p>
-  </details>
 </section>
+
 <section id="ssh" hidden>
-  <div class="subnav"><button data-view="join" aria-pressed="true">这台电脑接入</button><button data-view="invite" aria-pressed="false">给新电脑开通</button></div>
-  <div id="join">
-    <article><div class="spread"><h2 id="sshTitle">连接个人 SSH</h2><span class="badge" id="sshStep">检测中</span></div>
-      <div id="track" aria-hidden="true"><span></span><span></span><span></span><span></span></div>
-      <p id="sshInfo"></p>
-      <p class="small">配对后，本人本机项目默认由 Claude Code 处理。任务相关原文和工具结果会发送给 Claude。已有项目设置、撤销记录和主控策略优先。</p>
-      <div id="needs" hidden><p id="needText"></p><button id="install" data-action="node-install" hidden>打开 WinGet 安装 Node.js</button></div>
-      <div id="joinFields" hidden><label for="inviteLine">邀请</label><input id="inviteLine" placeholder="CINDY-INVITE 主机地址 22" autocomplete="off" spellcheck="false" maxlength="512">
-      <p class="small">填写个人 SSH 1.3.0 邀请，或按上面格式手填地址和端口。只连接你信任的服务器。</p><button data-action="inspectInvite">核对地址</button></div>
-      <div id="pairFields" hidden><p id="pairInfo"></p><button class="primary" data-action="pair">打开 OpenSSH 生成公钥</button></div>
-      <div id="replyFields" hidden>
-       <label for="publicLine">把这一行公钥交给自己的管理端</label><textarea readonly id="publicLine" rows="3"></textarea>
-       <button data-copy="publicLine">复制公钥</button><p id="pubFp" class="mono"></p>
-       <p class="small">可选检测会读取去服务器的网卡类型，访问 ip.3322.net 查询网页出口。查询网站能看到出口 IP，收不到公钥。也可以只复制公钥。</p>
-       <button data-action="newRequest">检测网络并生成申请</button>
-       <div id="requestBox" hidden><p id="networkHint"></p><label for="requestOut">核对后交给管理员</label>
-       <textarea id="requestOut" rows="4" readonly></textarea><button data-copy="requestOut">复制接入申请</button></div>
-       <label for="receipt">服务器回执</label><input id="receipt" autocomplete="off" spellcheck="false" placeholder="CINDY-OK cindy-… …" maxlength="512">
-       <p class="small">这里只接受公钥回执。口令和 Claude 登录码只在官方窗口输入。</p><button data-action="inspectReply">核对主机指纹</button>
-      </div>
-      <div id="confirmFields" hidden><p id="serverFp" class="mono"></p>
-        <label class="tick"><input type="checkbox" id="trust">我已核对管理端显示的服务器指纹</label>
-        <label class="tick" id="renewRow" hidden><input type="checkbox" id="renewLogin">重新登录本人 Claude（登录过期时勾选）</label>
-        <button id="finish" class="primary" data-action="finish" disabled>打开本机窗口完成登录</button>
-      </div>
-      <div class="row"><button data-action="sshCheck" id="sshCheck" hidden>检查连接与订阅</button><button data-tab="grant" id="toGrant" hidden>项目设置</button><button data-action="sshRefresh">重新检测</button></div>
-      <p id="sshResult" class="small"></p>
-      <div id="joinProject" class="joinProject" hidden>
-        <b>连接完成，选本机项目</b>
-        <p>需要读写项目时，从这里新建或找到侧栏任务。只聊天可以跳过。已有草稿请在原输入框上方点「对话」或项目名选目录。</p>
-        <button class="primary" data-action="ensureProject" id="joinOpenProject">选择本机项目文件夹</button>
-        <p class="small">不跳转、不发送、不更改 Claude 授权。请核对新任务的模型。Cindy 可能按设置初始化 Git。</p>
-        <div id="joinProjectResult" class="projectResult" role="status" aria-atomic="true" hidden></div>
-      </div>
-    </article>
-    <details><summary>原来已经装过个人 SSH 插件</summary><p>同一个 Windows 用户可沿用原密钥和已核对的主机记录。首次使用请完成一次登录和纯文字检查。无需重新开户或安装文件桥。一个 Windows 用户沿用一个个人 SSH 配置。</p><p>仅在点击后打开 Windows 交互窗口。创建的私钥留在这台电脑。若需要启动密钥代理，Windows 会另行询问。关闭窗口后可重新检测并继续。</p></details>
-  </div>
-  <div id="invite" hidden>
-    <article><div class="spread"><h2>主控连接</h2><span id="lane" class="mono">未载入</span></div>
-      <p id="laneInfo" role="status">主控可通过 Google IAP 管理服务器。新电脑仍用个人 SSH。</p>
-      <button class="primary" data-action="adminProfile">载入管理端并生成邀请</button>
-      <button id="adminCheck" data-action="adminCheck" hidden>检测管理通道</button></article>
-    <article><h2>1　创建地址邀请</h2><p>给本人的另一台电脑使用。邀请只包含服务器地址与端口，实际开通要核对新机公钥。</p>
-      <div class="inputs"><label>SSH 地址<input id="host" type="text" autocomplete="off" placeholder="服务器 IP 或域名" maxlength="253"></label>
-      <label>端口<input id="port" type="number" min="1" max="65535" value="22"></label></div>
-      <button id="reuseHost" data-action="reuseHost" hidden>用已配对服务器生成邀请</button>
-      <button data-action="makeInvite">生成邀请</button>
-      <div id="invitation" hidden><label for="inviteOut">在新电脑的接入页粘贴</label><input readonly id="inviteOut"><button data-copy="inviteOut">复制邀请</button></div>
-    </article>
-    <article><h2>2　核对接入申请</h2>
-      <p>粘贴新机生成的申请，自动比对上面的服务器和端口。旧版公钥仍可生成手动脚本。</p>
-      <label for="pubIn">接入申请或新电脑公钥</label><textarea id="pubIn" rows="3" placeholder="ssh-ed25519 … cindy-…" spellcheck="false" autocomplete="off" maxlength="512"></textarea>
-      <button data-action="provision">核对并生成开户资料</button>
-      <div id="admin" hidden><p id="adminInfo" class="mono"></p>
-        <div id="adminRequest" hidden><p id="adminNetwork"></p>
-        </div>
-        <div id="directAdmin" hidden>
-          <div id="cloudChoice" hidden><label><input type="checkbox" id="addSource"> 同时添加 GCP 单个来源</label>
-          <div id="sourceRow" hidden><label>确认实际 SSH 出口 IPv4<input id="sourceIp" maxlength="15" autocomplete="off"></label>
-          <p>网页出口可能与 SSH 不同。请独立核对，已有访问权限时无需添加。</p></div></div>
-          <label><input type="checkbox" id="fpChecked"> 已与新机单独核对公钥指纹</label>
-          <button class="primary" disabled data-action="adminStart" id="adminStart">一键办理</button>
-        </div><details><summary>手动办理 · Netcatty</summary><p class="warn">脚本会创建有 SSH 权限的独立普通用户，配置该机公钥并安装依赖。需在你自己的管理终端核对指纹，输入 YES 后才开通。此处仅复制脚本。</p>
-        <textarea id="script" rows="8" readonly spellcheck="false"></textarea><button data-copy="script">复制管理脚本</button>
-        <p>把终端显示的 CINDY-OK 行发回新机，并单独核对主机指纹。由新机本人登录 Claude。</p></details></div>
-      <button data-action="adminStatus">查看本次办理结果</button>
-      <div id="adminResult" hidden><p id="adminProgress"></p><div id="issued" hidden>
-      <label for="issuedLine">只发给对应的新机</label><textarea readonly id="issuedLine" rows="3"></textarea>
-      <button data-copy="issuedLine">复制回执</button><p id="issuedPin" class="mono"></p></div></div>
-    </article>
-  </div>
+  <h1 tabindex="-1">连接 Claude</h1>
+  <article id="join">
+    <div class="spread"><h2 id="sshTitle" tabindex="-1">我自己的服务器</h2><span class="badge" id="sshStep">正在检查</span></div>
+    <div id="track" aria-hidden="true"><span></span><span></span><span></span><span></span></div>
+    <p id="sshInfo"></p>
+    <p id="sshResult"></p>
+    <div id="needs" hidden><p id="needText" class="warn"></p><button id="install" data-action="node-install" hidden>安装 Node.js</button></div>
+    <div id="joinFields" hidden>
+      <label for="inviteLine">邀请码</label><input id="inviteLine" placeholder="CINDY-INVITE 服务器地址 22" autocomplete="off" spellcheck="false" maxlength="512">
+      <p class="small">只连接你信得过的服务器。连好后，这台电脑上的项目默认由 Claude 干活，任务内容和运行结果会原样发给 Claude。</p>
+      <button class="primary" data-action="inspectInvite" id="inspectInvite">检查地址</button>
+    </div>
+    <div id="pairFields" hidden><p id="pairInfo" class="mono"></p><button class="primary" data-action="pair" id="pair">生成公钥</button></div>
+    <div id="replyFields" hidden>
+      <h3>发给管理员</h3>
+      <p id="pubFp" class="mono"></p>
+      <p class="small">生成申请时会访问 ip.3322.net，查这台电脑对外的 IP。那个网站会看到你的 IP，看不到公钥。</p>
+      <button class="primary" data-action="newRequest" id="newRequest">检查网络并生成申请</button>
+      <div id="requestBox" hidden><label for="requestOut">申请</label>
+        <textarea id="requestOut" rows="3" readonly></textarea><p id="networkHint" class="small"></p><button data-copy="requestOut" id="copyRequest">复制申请</button></div>
+      <details><summary>只发公钥</summary><label for="publicLine">公钥</label><textarea readonly id="publicLine" rows="3"></textarea>
+        <button data-copy="publicLine" id="copyPublic">复制公钥</button></details>
+      <h3>管理员发回</h3>
+      <label for="receipt">回执</label><input id="receipt" autocomplete="off" spellcheck="false" placeholder="CINDY-OK cindy-… …" maxlength="512">
+      <p class="small">密码和 Claude 登录码不要填在这里。</p>
+      <button data-action="inspectReply" id="inspectReply">检查回执</button>
+    </div>
+    <div class="row" id="readyRow" hidden><button class="primary" data-action="sshCheck" id="sshCheck">检查连接和登录</button><button id="relogin" data-local="relogin" aria-expanded="false" aria-controls="confirmFields">重新登录</button></div>
+    <div id="confirmFields" hidden>
+      <h3>确认是这台服务器</h3>
+      <p id="serverFp" class="mono"></p>
+      <label class="tick"><input type="checkbox" id="trust">我和管理员对过服务器指纹，两边一样</label>
+      <label class="tick" id="renewRow" hidden><input type="checkbox" id="renewLogin">重新登录 Claude（登录过期了才勾）</label>
+      <button id="finish" class="primary" data-action="finish" disabled>打开窗口登录 Claude</button>
+    </div>
+  </article>
+  <article><h2>尔湾（以前装过的）</h2><p id="oldState">正在检查</p><button data-action="old" id="old">检查尔湾</button></article>
 </section>
+
+<section id="invite" hidden>
+  <h1 tabindex="-1">开通新电脑</h1>
+  <article><div class="spread"><h2>1　生成邀请码</h2><span id="lane" class="badge">还没读取</span></div>
+    <p id="laneInfo">给你自己的另一台电脑开通 Claude。</p>
+    <div class="row"><button class="primary" data-action="adminProfile" id="adminProfile">读取管理设置并生成邀请码</button>
+      <button id="adminCheck" data-action="adminCheck" hidden>检查能不能连上服务器</button></div>
+    <div id="invitation" hidden><label for="inviteOut">邀请码，发给新电脑</label><input readonly id="inviteOut"><button data-copy="inviteOut" id="copyInvite">复制邀请码</button></div>
+    <details id="manualHost"><summary>自己填服务器地址</summary>
+      <div class="inputs"><label>服务器地址<input id="host" type="text" autocomplete="off" spellcheck="false" maxlength="253"></label>
+      <label>端口<input id="port" type="text" inputmode="numeric" maxlength="5" value="22"></label></div>
+      <div class="row"><button data-action="makeInvite" id="makeInvite">生成邀请码</button><button id="reuseHost" data-action="reuseHost" hidden>用这台电脑已经连好的服务器</button></div>
+    </details>
+  </article>
+  <article><h2>2　检查申请并开通</h2>
+    <label for="pubIn">新电脑发来的申请或公钥</label><textarea id="pubIn" rows="3" placeholder="CINDY-REQUEST …" spellcheck="false" autocomplete="off" maxlength="512"></textarea>
+    <button data-action="provision" id="provision">检查申请</button>
+    <div id="admin" hidden>
+      <h3 id="adminTitle" tabindex="-1">新电脑</h3>
+      <p id="adminInfo" class="mono"></p>
+      <label for="adminNote">备注（必填，最多 40 个字，不能重名）</label><input id="adminNote" type="text" required autocomplete="off">
+      <div id="adminRequest" hidden><p id="adminNetwork" class="small"></p></div>
+      <div id="directAdmin" hidden>
+        <label class="tick"><input type="checkbox" id="fpChecked">我和新电脑那边对过公钥指纹，两边一样</label>
+        <div id="cloudChoice" hidden><label class="tick"><input type="checkbox" id="addSource">同时在 Google 云防火墙放行这台电脑的 IP</label>
+          <div id="sourceRow" hidden><label>要放行的 IP 地址<input id="sourceIp" maxlength="15" autocomplete="off"></label>
+          <p class="small">上网查到的 IP，和连服务器用的 IP 可能不一样，请另外确认。</p></div></div>
+        <button class="primary" disabled data-action="adminStart" id="adminStart">开通</button>
+      </div>
+      <details id="manualAdmin"><summary>自己手动开通（Netcatty）</summary>
+        <p class="warn">这段脚本会在服务器上新建一个普通账号，并装好需要的软件。这里只复制，不会运行。</p>
+        <button data-action="copyScript" id="copyScript">复制脚本</button>
+        <div id="manualScript" hidden><label for="script">开通用的脚本</label><textarea id="script" rows="6" readonly spellcheck="false"></textarea></div></details>
+    </div>
+  </article>
+  <article><h2>3　发回执</h2>
+    <button data-action="adminStatus" id="adminStatus">查看开通结果</button>
+    <div id="adminResult" hidden><p id="adminProgress"></p>
+      <div id="issued" hidden><label for="issuedLine">回执，只发给这台新电脑</label><textarea readonly id="issuedLine" rows="3"></textarea>
+        <button data-copy="issuedLine" id="copyIssued">复制回执</button>
+        <p class="small">服务器指纹，另外发给对方核对</p><p id="issuedPin" class="mono"></p></div></div>
+  </article>
+  <button id="goOpened" data-go="opened">已开通的电脑</button>
+</section>
+<section id="opened" hidden>
+  <button class="back" data-back>返回</button>
+  <h1 tabindex="-1">已开通的电脑</h1>
+  <article id="openedList"></article>
+  <article><h2>补上以前开通的电脑</h2>
+    <label>公钥或账号名<input id="oldKey" type="text" maxlength="512" autocomplete="off" spellcheck="false"></label>
+    <label>备注（最多 40 个字）<input id="oldNote" type="text" required autocomplete="off"></label>
+    <button data-action="addNote" id="addNote">添加</button></article>
+</section>
+
 <section id="grant" hidden>
-  <article><h2>项目分工与授权</h2><p>这里只调整 Claude 协作范围和分工，不切换任务目录。要处理本机文件，请在工作台或原任务中选项目。原有分工和撤销记录继续生效。</p>
-    <label for="account">DeepSeek 账号</label><select id="account"></select>
-    <div id="siteChoice"><label for="site">Claude 连接</label><select id="site"><option value="irvine">尔湾 · 旧终端</option><option value="ssh">个人 SSH · 本机配对</option></select></div>
-    <div class="row"><button data-action="check" id="loadModels">检查顾问连接</button></div>
-    <p id="linkNote" class="small">读取模型目录或核验登录不会向 Claude 提问。</p>
-    <label>默认 Claude<select id="model" disabled></select></label>
-    <label class="tick"><input type="checkbox" id="includeSubdirs">子目录沿用这项设置</label>
-    <p class="small">不勾选时，下级目录需单独授权。单独设置和撤销记录优先。</p>
-    <div id="ccOptions" hidden>
-      <label for="ccRole">谁来主导</label>
-      <select id="ccRole"><option value="text">DS 主导</option><option value="lead">CC 主导</option></select>
-      <p class="small" id="ccScope"></p>
-    </div>
-    <p class="small" id="modelTip"></p>
-    <p class="small">个人任务不限次数，服务商按实际使用量计费。原图直接交给 Claude 或 DeepSeek Flash，Pro 由 Flash 协助看图。</p>
-    <button data-action="pick" id="pick" disabled>选择 Claude 协作目录</button>
-    <div id="consent" hidden><p id="choice" class="mono"></p><p id="policy"></p>
-    <div class="row"><button class="primary" data-action="grant">确认授权此项目</button><button data-action="cancelGrant">取消</button></div>
-    <div id="inheritChoice" hidden><p id="inheritNote" class="small"></p><button data-action="inherit">改用上级授权</button></div></div>
-  </article>
-  <article><h2>项目记录</h2><div id="grants"></div><p class="small">已用过个人 SSH 的项目会在此显示。撤销后，该目录不再自动使用 Claude。再次选择项目可重新授权。当天用量保留。</p></article>
+  <h1 tabindex="-1">项目授权</h1>
+  <article><div class="spread"><h2 id="grantsTitle" tabindex="-1">已有项目</h2><span class="badge" id="grantCount"></span></div>
+    <div id="grants"></div>
+    <button class="primary" data-go="grantEdit" id="addGrant">设置项目</button></article>
 </section>
+
+<section id="grantEdit" hidden>
+  <button class="back" data-back>返回</button>
+  <h1 tabindex="-1">设置项目</h1>
+  <article>
+    <div class="pick" id="accountPick"><span>DeepSeek 账号</span><select id="account" hidden></select></div>
+    <div class="pick" id="siteChoice"><span>Claude 连接</span><select id="site" hidden><option value="irvine">尔湾（以前装过的）</option><option value="ssh">我自己的服务器</option></select></div>
+    <p id="linkNote" class="small"></p>
+    <button data-action="check" id="loadModels" class="primary">检查 Claude 能不能用</button>
+    <div id="grantOptions" hidden>
+      <div class="pick"><span>默认用哪个 Claude 模型</span><select id="model" hidden></select></div>
+      <div id="ccOptions" hidden><div class="pick"><span>谁来干活</span><select id="ccRole" hidden><option value="lead">Claude 干活，DeepSeek 帮忙</option><option value="text">DeepSeek 干活，Claude 出主意</option></select></div>
+        <p class="small" id="ccScope"></p></div>
+      <label class="tick"><input type="checkbox" id="includeSubdirs">里面的子文件夹也这样设置</label>
+      <button data-action="pick" id="pick" class="primary" disabled>选择文件夹</button>
+    </div>
+    <p class="small" id="modelTip" hidden></p>
+    <div id="consent" hidden><h2 id="consentTitle" tabindex="-1">确认一下</h2><p id="choice" class="mono"></p><p id="policy"></p>
+      <p id="inheritNote" class="small" hidden></p>
+      <div class="row"><button class="primary" data-action="grant" id="confirmGrant">同意</button><button data-action="inherit" id="inheritChoice" hidden>改用上一层文件夹的设置</button><button data-action="cancelGrant" id="cancelGrant">取消</button></div></div>
+  </article>
+</section>
+
 <section id="usage" hidden>
-  <article id="weekly">
-    <div class="spread"><h2>Claude 订阅周额度</h2><span id="qState" class="badge">等待读数</span></div>
-    <div class="spread"><strong id="qUsed">—</strong><small>全账户 · 官方页面手动记录</small></div>
-    <progress id="qBar" max="100" value="0" aria-label="周额度已用比例" hidden></progress>
-    <p class="small" id="qTimes"></p>
-    <p id="qSummary" role="status"></p>
-    <div id="qDevices"></div>
-    <details id="qForm"><summary>记录官方读数</summary>
-      <p>在 Claude 设置的用量页查看所有模型共用的周额度。只录入同一订阅，请勿填入五小时用量。</p>
-      <div class="qGrid">
-        <label>已用比例（%）<input id="qPercent" type="number" min="0" max="100" step="any" placeholder="0–100"></label>
-        <label>下次重置（本地时间）<input id="qReset" type="datetime-local"></label>
-        <label>采集时间（留空为现在）<input id="qAt" type="datetime-local" step="1"></label>
-      </div>
-      <label class="tick" id="qConfirm"><input id="qClean" type="checkbox">自上次读数起只有这些设备使用该订阅，无网页或其他来源</label>
-      <div class="row"><button class="primary" data-action="saveQuota">保存读数</button><button data-action="undoQuota" id="qUndo">撤销最近一次</button></div>
-    </details>
-    <details id="qEvidence"><summary>分摊依据与误差</summary>
-      <p>设备占比只看本窗口截至采集时的已知 Claude 回执。设备估值按相邻读数增量逐段分摊，排除 DS。请在记录之后更新其他电脑的快照。</p>
-      <p id="qBasis"></p><div id="qIntervals"></div>
-      <p class="small">取整误差按每个区间两次读数合计最多 1 个百分点估算。权重敏感度表示与所有 Token 等权分摊的差距。两者都不代表官方误差保证。各区间均可核对、增量至少 2 个百分点且每台权重敏感度小于 0.5 时，可信度标为中等。否则有估值时标为较低。</p>
-    </details>
-    <details id="qTune"><summary>调整估算权重</summary>
-      <p>单项权重为 0.01–100。先按四类 Token 加权求和，再乘模型权重。默认值是假设，修改后会重新计算所有区间。</p>
-      <div class="qGrid" id="qWeights"></div>
-      <div class="row"><button data-action="saveWeights">保存权重</button><button data-action="resetWeights">恢复默认</button></div>
-    </details>
-  </article>
+  <h1 tabindex="-1">用量</h1>
   <article>
-    <div class="spread"><h2>终端用量</h2><span class="badge" id="day"></span></div>
-    <div class="inputs">
-      <label>查看设备<select id="device"><option value="all">全部设备</option></select></label>
-      <label>时间范围<select id="period"><option value="day">今日</option><option value="week">本周</option></select></label>
-    </div>
+    <div class="spread"><fieldset class="choices"><legend>时间</legend><label class="tick"><input type="radio" name="period" value="day" checked>今天</label><label class="tick"><input type="radio" name="period" value="week">本周</label></fieldset><span class="small" id="day"></span></div>
+    <div class="pick" id="devicePick"><span>电脑</span><select id="device" hidden><option value="all">全部电脑</option></select></div>
+    <div class="meters"><div><h2>DeepSeek</h2><strong id="dsTokens">—</strong> <small>Token</small></div><div><h2>Claude</h2><strong id="ccTokens">—</strong> <small>Token</small></div></div>
+    <p id="unknown" class="warn" hidden></p>
     <p id="coverage" class="small"></p>
-    <div class="meters"><div><small>DS · Token</small><strong id="dsTokens">—</strong></div><div><small>Claude · Token</small><strong id="ccTokens">—</strong></div></div>
-    <p id="unknown" class="warn" hidden></p><div id="counts"></div>
-    <p class="small">仅汇总已确认的输入、输出、缓存读写。本周从本地周一开始，与订阅重置时间可能不同。旧版顾问账目无法区分站点。</p>
   </article>
-  <article><h2>交换本周快照</h2>
-    <p>在另一台电脑复制本机快照，再粘贴到这里。含设备编号、时间、站点代号、模型、计数和近七天 Claude 调用时间与用量。未包含官方读数。仅导入本人可信设备的数据。</p>
-    <label>本机快照<textarea id="outgoing" rows="2" readonly></textarea></label>
-    <button data-copy="outgoing">复制本机快照</button>
-    <label>其他电脑的快照<textarea id="incoming" rows="3" maxlength="60000" placeholder="粘贴本周快照，仅保存在本机"></textarea></label>
-    <button class="primary" data-action="importReport">导入并更新</button>
-    <p class="small">本周汇总按周一切换，周额度另保留最近七天的快照。数据不会自动同步，也不影响项目授权。</p>
-  </article>
-</section>
-<section id="control" hidden>
+  <article><h2>明细</h2><div id="counts"></div></article>
   <article>
-    <div class="spread"><h2>终端主控</h2><button data-action="controlView">刷新终端</button></div>
-    <p id="hubStatus"></p>
-    <div class="row"><button class="primary" data-action="controlStart" id="hubStart">启用本机主控</button><button id="hubInvite" data-action="controlInvite" hidden>生成一次性邀请</button><button id="hubStop" data-action="controlStop" hidden>停止主控</button></div>
-    <div class="row"><button data-action="controlDirect" id="hubDirect" hidden>启用 Tailscale 直连</button><button data-action="controlLocal" id="hubLocal" hidden>关闭私网直连</button></div>
-    <p id="directStatus" class="small"></p>
-    <div id="hubCodeBox" hidden><label>一次性邀请 · 十分钟内有效<input readonly id="hubCode"></label><button data-copy="hubCode">复制邀请</button></div>
-    <p class="small">默认只监听 127.0.0.1:17864。直连额外监听本机 Tailscale 地址的 HTTPS 17865 端口，不修改防火墙。策略只约束已加入的 DS 插件。主控离线时新咨询停止，DS 仍可使用。</p>
-    <div id="deviceList"></div>
-    <details id="removedList" hidden><summary>已移除及换机记录</summary><div id="removedRows"></div></details>
-    <p class="small">主控先保存策略，终端下次心跳确认。普通暂停允许在途咨询完成。立即断开会尝试中止客户端等待，无法撤回已发送内容。自检会使用 DS 和 Claude 的服务用量，离线不排队。刷新可查看结果。</p>
-  </article>
-  <article><h2>这台电脑</h2><p id="managedStatus"></p>
-    <div id="manageJoin">
-      <label>主控地址（直连邀请可留空）<input id="hubUrl" placeholder="https://主控域名 或 http://127.0.0.1:17864"></label>
-      <label>终端名称<input id="managedName" maxlength="36" placeholder="例如 书房电脑"></label>
-      <label>一次性邀请<input type="password" maxlength="8192" id="manageCode" autocomplete="off"></label>
-      <p>直连时两端应在可互通的同一 Tailscale 私网。只接受本人生成的邀请。接入将允许主控限制本机所有项目的 Claude 咨询。远程自检需另行授权。</p>
-      <button data-action="controlJoin">同意并接入</button>
-    </div>
-    <div id="probeSettings" hidden>
-      <label>自检目录 · 默认 DS 账号下已授权的测试项目<select id="probeProject"></select></label>
-      <label class="tick"><input type="checkbox" id="allowProbe">允许主控发起固定算术检查，会调用 DS、Claude 和 PowerShell</label>
-      <div class="row"><button data-action="controlConsent">授权自检</button><button data-action="controlRevoke">关闭自检</button></div>
-      <p class="small" id="probeState"></p>
-    </div>
+    <div class="item"><div><h2>Claude 本周额度</h2><p id="qBrief"></p></div><button data-go="quota" id="goQuota">本周额度</button></div>
+    <div class="item"><div><h2>其他电脑</h2><p id="peerBrief"></p></div><button data-go="exchange" id="goExchange">导入用量</button></div>
   </article>
 </section>
-<footer>DS 智能协作 <span id="version">—</span>　·　Windows 本机试用</footer>
+
+<section id="quota" hidden>
+  <button class="back" data-back>返回</button>
+  <h1 tabindex="-1">本周额度</h1>
+  <article id="weekly">
+    <div class="spread"><strong id="qUsed">—</strong><span id="qState" class="badge">还没填</span></div>
+    <progress id="qBar" max="100" value="0" aria-label="本周已用" hidden></progress>
+    <p class="small" id="qTimes"></p>
+    <p id="qSummary"></p>
+  </article>
+  <article id="qForm"><h2>填写官方数字</h2>
+    <p class="small">照 Claude 设置里的用量页，填“所有模型”的每周额度，别填成五小时的那个。</p>
+    <div class="qGrid">
+      <label>已用百分之几<input id="qPercent" type="text" inputmode="decimal" autocomplete="off"></label>
+      <label>什么时候重置<input id="qReset" type="text" autocomplete="off" aria-describedby="qFormat"></label>
+      <label>什么时候看的，不填就是现在<input id="qAt" type="text" autocomplete="off" aria-describedby="qFormat"></label>
+    </div>
+    <p class="small" id="qFormat">时间格式 2027-01-08 09:30</p>
+    <label class="tick" id="qConfirm"><input id="qClean" type="checkbox">从上次填写到现在，只有这些电脑用过这个 Claude 账号</label>
+    <div class="row"><button class="primary" data-action="saveQuota" id="saveQuota">保存</button><button data-action="undoQuota" id="qUndo">撤销最近一次</button></div>
+  </article>
+  <article id="qSplit"><h2>每台电脑</h2><p class="small">按已有记录估算，不是官方数字。</p><div id="qDevices"></div>
+    <details id="qEvidence"><summary>是怎么估的</summary><p id="qBasis"></p><div id="qIntervals"></div></details>
+    <details id="qTune"><summary>调整估算比例</summary>
+      <p class="small">每项填 0.01 到 100。</p>
+      <div class="qGrid" id="qWeights"></div>
+      <div class="row"><button data-action="saveWeights" id="saveWeights">保存比例</button><button data-action="resetWeights" id="resetWeights">恢复默认</button></div>
+    </details>
+  </article>
+</section>
+
+<section id="exchange" hidden>
+  <button class="back" data-back>返回</button>
+  <h1 tabindex="-1">导入用量</h1>
+  <article><h2>这台电脑</h2>
+    <label for="outgoing">这台电脑的用量</label><textarea id="outgoing" rows="2" readonly></textarea>
+    <p class="small">里面有电脑编号、时间、模型和用量，没有你填的官方数字。</p>
+    <button data-copy="outgoing" id="copyOutgoing">复制这台电脑的用量</button></article>
+  <article><h2>其他电脑</h2>
+    <label for="incoming">其他电脑的用量</label><textarea id="incoming" rows="3" maxlength="60000" spellcheck="false"></textarea>
+    <p class="small">只导入你自己电脑的。</p>
+    <button class="primary" data-action="importReport" id="importReport">导入</button></article>
+</section>
+
+<section id="control" hidden>
+  <h1 tabindex="-1">主控电脑</h1>
+  <article>
+    <p id="hubStatus"></p>
+    <p id="directStatus" class="small"></p>
+    <div class="row"><button class="primary" data-action="controlStart" id="hubStart">开始管理其他电脑</button><button class="primary" id="hubInvite" data-action="controlInvite" hidden>生成邀请码</button><button id="hubMore" aria-haspopup="menu" aria-expanded="false" hidden>更多</button></div>
+    <div id="hubCodeBox" hidden><label for="hubCode">邀请码，十分钟内有效，只能用一次</label><input readonly id="hubCode"><button data-copy="hubCode" id="copyHub">复制邀请码</button></div>
+  </article>
+  <article id="devices"><h2 id="devicesTitle" tabindex="-1">加入的电脑</h2>
+    <div id="deviceList"></div>
+    <details id="removedList" hidden><summary>移除和换过的电脑</summary><div id="removedRows"></div></details>
+  </article>
+  <article><div class="item"><div><h2>这台电脑</h2><p id="managedBrief"></p></div><button data-go="managed" id="goManaged">加入主控电脑</button></div></article>
+</section>
+
+<section id="device-page" hidden>
+  <button class="back" data-back>返回</button>
+  <h1 tabindex="-1" id="deviceName">电脑</h1>
+  <article><h2>能用哪些模型</h2>
+    <div class="policyModels" id="policyModels"></div>
+    <div class="pick"><span>最高思考强度</span><select id="policyMax" hidden><option value="low">低</option><option value="medium">中</option><option value="high">高</option><option value="xhigh">很高</option><option value="max">极高</option></select></div>
+    <button class="primary" data-action="controlPolicy" id="savePolicy">保存</button></article>
+  <article><h2>状态</h2><div id="deviceInfo"></div></article>
+  <article id="testBox"><h2>测试</h2><div id="deviceTest"></div></article>
+</section>
+
+<section id="managed" hidden>
+  <button class="back" data-back>返回</button>
+  <h1 tabindex="-1">这台电脑</h1>
+  <article><h2>现在的状态</h2><p id="managedStatus"></p></article>
+  <article id="manageJoin"><h2>加入主控电脑</h2>
+    <label>给这台电脑起个名字<input id="managedName" maxlength="36"></label>
+    <label>邀请码<input type="password" maxlength="8192" id="manageCode" autocomplete="off"></label>
+    <div id="hubUrlRow"><label>主控电脑的地址（直连邀请码不用填）<input id="hubUrl" placeholder="https:// 或 http://127.0.0.1:17864"></label></div>
+    <p>只用你自己生成的邀请码。加入后，主控电脑可以限制这台电脑所有项目用 Claude。</p>
+    <button class="primary" data-action="controlJoin" id="controlJoin">同意并加入</button>
+  </article>
+  <article id="probeSettings" hidden><h2>远程测试</h2>
+    <p id="probeState"></p>
+    <div class="pick"><span>用哪个项目来测试</span><select id="probeProject" hidden></select></div>
+    <label class="tick"><input type="checkbox" id="allowProbe">允许主控电脑远程测试：做一道算术题，会用到 DeepSeek、Claude 和 PowerShell</label>
+    <div class="row"><button class="primary" data-action="controlConsent" id="controlConsent">同意测试</button><button data-action="controlRevoke" id="controlRevoke">不再允许测试</button></div>
+  </article>
+</section>
+
+<section id="help" hidden>
+  <h1 tabindex="-1">说明</h1>
+  <article><h2>谁来干活</h2>
+    <p>连好你自己的服务器后，默认由 Claude 干活，遇到困难找 DeepSeek 帮忙。没连服务器，就由 DeepSeek 干活。改文件、运行命令都在这台电脑上进行。</p>
+    <p>选模型时看到的 Flash 和 Pro，都是 DeepSeek 的模型。</p>
+  </article>
+  <article><h2>选项目文件夹</h2>
+    <p>「选择文件夹」会在左边的任务列表里新建一个任务，或者找到以前的任务。不会自动打开，不会发消息，也不改 Claude 的设置。Cindy 可能会给新文件夹加上 Git 记录。</p>
+    <h3>已经写好消息</h3>
+    <p>在原来的输入框右上方点「对话」或项目名，选已有的项目。没有就点「新建项目」，再点「选择已有文件夹」。看看文字、附件和模型对不对，再发送。</p>
+    <h3>第一次选项目</h3>
+    <p>点「对话」→「新建项目」。看到「认识项目」时点「继续新建项目」，再点「本地文件夹」→「选择已有文件夹」，最后点「创建项目」。只填名字会新建一个文件夹。</p>
+    <h3>用复制好的位置</h3>
+    <p>在 Cindy 选文件夹的窗口里，把位置粘贴到地址栏，按回车再确认。</p>
+    <h3>看看选对了没有</h3>
+    <p>输入框下面有文件夹名，点它可以打开这个文件夹。也可以单独发一句「当前项目」。</p>
+    <h3>创建任务失败</h3>
+    <p>先看左边的任务列表，别重复创建。有「返回编辑」就点它，看看写好的内容和附件还在不在。再检查文件夹能不能打开，到「设置 → 模型供应商」看看模型能不能用。</p>
+    <h3>Git 分支出错</h3>
+    <p>改动先留着，查看 Git 状态。用「新建独立副本」时，这个项目至少要提交过一次。确定要直接改原来的文件夹，才关掉它。</p>
+  </article>
+  <article><h2>第一次试用</h2>
+    <ol><li>用一个空文件夹新建任务，发「只用 DS，新建 hello.py 并运行，告诉我真实输出」。</li>
+    <li>连好 Claude 后，发「用 Opus 5.6 找出测试失败的原因，修好后复跑」。</li>
+    <li>发「不要问 Claude，只检查这个文件」，再到「用量」里看看，Claude 的次数应该没有增加。</li></ol>
+    <p>只想让它看看、先别动手，选「计划模式」。想每一步自己点同意，选「默认权限」。「完全访问」是最大的权限，信得过的任务才用。命令有可能动到这个文件夹以外的文件。</p>
+  </article>
+  <article><h2>任务里能说的话</h2>
+    <p>当前项目：看看选的是哪个文件夹</p>
+    <p>顾问状态：看看这个项目由谁干活</p>
+    <p>只用 DS：不用 Claude。DS 就是 DeepSeek</p>
+    <p>只用 CC：不找 DeepSeek 帮忙。CC 就是 Claude</p>
+    <p>恢复协作：重新让它自动问 Claude</p>
+    <p>用 Opus 5.6 检查项目：只有这一次换模型</p>
+  </article>
+  <article><h2>内容会发给谁</h2>
+    <p>你的任务、图片、这个项目最近的对话和运行结果，都会发给正在用的云端模型。代码、文件名、邮箱和编号不会遮住。命令能做的事和你本人登录 Windows 一样多，所以只打开你信得过的项目。</p>
+    <p>次数不限，Claude 和 DeepSeek 按你实际用了多少来算。图片会原样发给 Claude 或 DeepSeek Flash。选 Pro 时，由 Flash 帮它看图。</p>
+  </article>
+  <article><h2>连接 Claude</h2>
+    <p>邀请码是 CINDY-INVITE 开头的一行，申请是 CINDY-REQUEST 开头，回执是 CINDY-OK 开头。指纹用来确认有没有连错，要和管理员另外对一遍。</p>
+    <p>你以前单独设置过、取消过的项目，以及主控电脑定的规则，都照旧。</p>
+    <h3>以前装过“个人 SSH”插件</h3>
+    <p>还是用同一个 Windows 账号的话，以前的连接可以直接用，不用重新开通。第一次用要登录一次 Claude，并做一次检查。一个 Windows 账号只能连一个。</p>
+    <h3>弹出的窗口</h3>
+    <p>点了按钮才会弹出窗口。私钥只留在这台电脑上。如果要启动 Windows 的密钥服务，系统会另外问你。中途关掉窗口没关系，可以接着做。</p>
+    <h3>开着代理连不上</h3>
+    <p>不用关掉代理，只要把服务器的 IP 设成不走代理，再检查一次。</p>
+  </article>
+  <article><h2>开通新电脑</h2>
+    <p>给管理服务器的人用。邀请码里只有服务器地址和端口，光有它还连不上，核对公钥后才开通。Claude 由用新电脑的人自己登录。</p>
+    <p>管理服务器可以走 Google IAP，这是 Google 提供的安全通道。它连不上就停下，不会改成直接连接。新电脑还是用 SSH 连接。检查能不能连上时，不会开通账号。</p>
+    <p>开通前要写备注，比如“小王的笔记本”。以后到「已开通的电脑」里，就能查到哪个账号是哪台电脑，也能改备注。以前开通的，把那台电脑的公钥或账号名填进去，就能补上。</p>
+    <p>备注只存在这台管理电脑上，不会发给服务器、Google 或对方。换了管理电脑，备注不会跟过去。</p>
+    <p>自己手动开通时，在你的服务器窗口里运行脚本，对过指纹、输入 YES 才会开通。</p>
+  </article>
+  <article><h2>项目授权</h2>
+    <p>平时不用设置。想换模型、换谁来干活，或者连里面的子文件夹一起设置时才用。检查 Claude 时不会向它提问。</p>
+    <p>不勾子文件夹的话，子文件夹要另外设置。已经单独设置过或取消过的，以那边为准。取消以后，这个文件夹不再自动用 Claude，今天的用量记录还在，想恢复就重新选择一次。</p>
+  </article>
+  <article><h2>主控电脑</h2>
+    <p>用一台电脑管理其他电脑，规定它们能用哪些模型。只想用 Claude 的话，不需要它。这里的邀请码是 DS6. 开头，和连接 Claude 的邀请码不通用。</p>
+    <h3>改了规则以后</h3>
+    <p>对方电脑下次联系上才生效。主控电脑关机或不在线时，那些电脑不能再问 Claude，DeepSeek 照常能用。规则只管已经加入的电脑上的这个插件。</p>
+    <h3>暂停和立即断开</h3>
+    <p>暂停会让正在问的那次问完。立即断开会马上停下，但已经发出去的收不回来，可能还会算用量。</p>
+    <h3>换一台电脑</h3>
+    <p>新电脑加入后，旧电脑就不能再用，只沿用能用哪些模型和是否暂停。新电脑加入之前，旧电脑还能用。</p>
+    <h3>移除</h3>
+    <p>那台电脑马上失去资格，想再用要重新加入。历史记录、项目文件和服务器账号都不会删。</p>
+    <h3>测试</h3>
+    <p>要先在那台电脑上同意。会用掉一点 DeepSeek 和 Claude 的用量，对方不在线就测不了。</p>
+    <h3>Tailscale 直连</h3>
+    <p>默认只有这台电脑自己能连上（127.0.0.1:17864）。开启直连后，同一个 Tailscale 网络里的电脑也能连（HTTPS，端口 17865），不会改防火墙。不开直连时，也可以用你自己的隧道或 HTTPS 反向代理，加入时要填主控电脑的地址。</p>
+  </article>
+  <article><h2>用量</h2>
+    <p>只算已经确认的用量。这里的“本周”从周一开始，和 Claude 额度重置的时间可能不一样。旧版留下的 Claude 记录，分不清是走哪台服务器用的。</p>
+    <h3>导入其他电脑的用量</h3>
+    <p>里面有电脑编号、时间、服务器代号、模型、次数，还有最近七天用 Claude 的时间和用量，没有你填的官方数字。电脑之间不会自动同步，要更新就再复制粘贴一次。</p>
+    <h3>本周额度是怎么估的</h3>
+    <p>官方只给一个总数。这里看两次填写之间涨了多少，再按每台电脑这段时间用掉的 Claude 用量来分，不算 DeepSeek。填完以后，记得再导入一次其他电脑的用量。</p>
+    <p>官方数字四舍五入，每一段最多差 1 个百分点。“换算影响”是指换一种算法会差多少。每一段都对得上、至少涨了 2 个百分点、每台电脑的换算影响都小于 0.5，可信度才写“中等”，其他能估出来的都写“较低”。</p>
+    <p>估算比例是先把四类用量各自乘上比例加起来，再乘模型的比例。默认值是假设的，改了以后会全部重新算。</p>
+  </article>
+  <article><h2>快捷键</h2>
+    <p>Alt+左、Alt+右：后退、前进</p><p>退格：返回上一级</p><p>F5：刷新</p>
+  </article>
+  <p class="small">版本 <span id="version">—</span></p>
+</section>
+<div id="say" role="status" class="sr"></div>
 </main>
+<dialog id="ask" aria-labelledby="askTitle" aria-describedby="askText"><h2 id="askTitle"></h2><p id="askText"></p><div class="row"><button id="askOk" class="danger"></button><button id="askNo">取消</button></div></dialog>
 </body></html>

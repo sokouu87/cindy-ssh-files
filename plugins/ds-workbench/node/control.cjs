@@ -4,13 +4,13 @@ const {randomUUID,randomBytes}=require('node:crypto');
 const {Notice,hash,root,atomic,seal,unseal}=require('./common.cjs');
 const direct=require('./direct.cjs');
 const models=['sonnet','opus','haiku','fable'],levels=['low','medium','high','xhigh','max'];
-const ensure=(ok,msg='主控请求无效。')=>{if(!ok)throw new Notice(msg);};
+const ensure=(ok,msg='主控电脑收到的内容不对。')=>{if(!ok)throw new Notice(msg);};
 const read=file=>fs.existsSync(file)?JSON.parse(fs.readFileSync(file,'utf8')):null;
 const secret=()=>randomBytes(32).toString('hex');
 const uuid=s=>typeof s==='string'&&/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(s);
 const online=(x,t)=>x&&t-x.at<30000;
 function policy(p){
-  ensure(typeof p?.paused==='boolean'&&levels.includes(p.max)&&Array.isArray(p.models)&&p.models.length&&p.models.every(x=>models.includes(x)),'请选择模型和有效的强度上限。');
+  ensure(typeof p?.paused==='boolean'&&levels.includes(p.max)&&Array.isArray(p.models)&&p.models.length&&p.models.every(x=>models.includes(x)),'请选好模型和最高思考强度。');
   return {paused:p.paused,max:p.max,models:[...new Set(p.models)]};
 }
 function permits(p,model,effort){
@@ -18,20 +18,20 @@ function permits(p,model,effort){
 }
 function filter(list,p){
   if(!p)return list;
-  ensure(!p.paused,'主控已暂停这台电脑的新咨询，DS 仍可使用。');
+  ensure(!p.paused,'主控电脑已经暂停这台电脑使用 Claude，DeepSeek 照常能用。');
   const available=list.flatMap(m=>{
     const efforts=m.efforts.filter(x=>permits(p,m.id,x));
     if(!efforts.length)return [];
     const effort=efforts.includes(m.effort)?m.effort:levels.filter(x=>efforts.includes(x)).at(-1);
     return [{...m,efforts,effort}];
   });
-  ensure(available.length,'主控允许的模型或强度与站点没有交集。');
+  ensure(available.length,'主控电脑允许的模型或思考强度，这个连接都用不了。');
   return available;
 }
 function origin(value){
   let u;
-  try{u=new URL(value);}catch{throw new Notice('请填写主控 HTTPS 地址或回环地址。');}
-  ensure((u.protocol==='https:'||(u.protocol==='http:'&&u.hostname==='127.0.0.1'))&&!u.username&&!u.password&&u.pathname==='/'&&!u.search&&!u.hash,'只支持 HTTPS 或 127.0.0.1 回环地址。');
+  try{u=new URL(value);}catch{throw new Notice('请填主控电脑的地址，以 https:// 开头。');}
+  ensure((u.protocol==='https:'||(u.protocol==='http:'&&u.hostname==='127.0.0.1'))&&!u.username&&!u.password&&u.pathname==='/'&&!u.search&&!u.hash,'地址要以 https:// 开头，只有这台电脑自己（127.0.0.1）可以例外。');
   return u.origin;
 }
 const stages=['授权','隔离','配对','DS','Claude','PowerShell','用量'];
@@ -52,7 +52,7 @@ function hub(dir=root(),clock=Date.now){
       for(const d of saved.archive||[])ensure(valid(d.id,d));
       devices=saved.devices;archive=saved.archive||[];enabled=saved.enabled;
       wantDirect=enabled&&saved.direct===true;warning=undefined;
-    }catch{warning='主控记录损坏或不可读。已停止启动，请恢复原记录后重试。';}
+    }catch{warning='管理记录损坏或打不开，没有启动。请恢复原来的文件再试。';}
   }
   restoreState();
   const live=new Map(),jobs=new Map();
@@ -62,7 +62,7 @@ function hub(dir=root(),clock=Date.now){
     enabled=on;wantDirect=on&&direct;
   }
   function issue(replace){
-    ensure(server?.listening,'请先启动主控。');
+    ensure(server?.listening,'请先点「开始管理其他电脑」。');
     const code=secret();staged=null;
     invite={digest:hash(code),until:clock()+600000,replace};
     return link?direct.encode(link,code):code;
@@ -71,7 +71,7 @@ function hub(dir=root(),clock=Date.now){
     return Object.entries(devices).map(([id,d])=>{
       const l=live.get(id),job=jobs.get(id),up=!!online(l,clock());
       return {id,name:d.name,fingerprint:d.digest.slice(0,16),sites:l?.sites,active:l?.active,policy:d.policy,rev:d.rev,online:up,confirmed:up&&l.rev===d.rev,
-        at:l?.at,version:l?.version,ready:up&&l.ready,job:job&&job.until>clock()?job.status:job?'超时，未重发':null,
+        at:l?.at,version:l?.version,ready:up&&l.ready,job:job&&job.until>clock()?job.status:job?'等太久没有结果，未重发':null,
         result:d.result,success:d.success};
     });
   }
@@ -88,19 +88,21 @@ function hub(dir=root(),clock=Date.now){
     jobs.delete(id);live.delete(id);invite=null;staged=null;
   }
   function manage(p){
-    ensure(server?.listening,'请先启动主控。');
+    ensure(server?.listening,'请先点「开始管理其他电脑」。');
     const d=uuid(p.id)&&devices[p.id],now=clock();
-    ensure(d&&p.rev===d.rev,'设备或策略已变化，请刷新。');
+    ensure(d&&p.rev===d.rev,'电脑或规则有变化，请刷新。');
     if(['remove','replace'].includes(p.action)){
-      ensure(p.confirm===d.digest.slice(0,16),'请核对设备指纹后确认。');
+      ensure(p.confirm===d.digest.slice(0,16),'请先看清指纹再确认。');
       if(p.action==='replace')return issue({id:p.id,rev:d.rev});
       retire(p.id);return;
     }
     if(p.action==='test'){
       const l=live.get(p.id);
-      ensure(online(l,now)&&l.ready&&l.rev===d.rev,'终端离线、未授权自检或策略待确认，未下发。');
-      ensure(!d.policy.paused,'该终端已暂停。');
-      ensure(!(jobs.get(p.id)?.until>now)&&(!d.lastTest||now-d.lastTest>=60000),'有自检在途或距上次不足一分钟。');
+      ensure(online(l,now),'对方电脑已离线，没有开始测试。请让对方打开 Cindy，再试一次。');
+      ensure(l.ready,'对方电脑还未授权测试，请先在那台电脑上同意测试。');
+      ensure(l.rev===d.rev,'新规则还没在对方电脑上生效，请稍后再试。');
+      ensure(!d.policy.paused,'这台电脑已经暂停。');
+      ensure(!(jobs.get(p.id)?.until>now)&&(!d.lastTest||now-d.lastTest>=60000),'正在测试，或者刚测过不到一分钟，请稍等。');
       d.lastTest=now;persist();
       jobs.set(p.id,{id:randomUUID(),status:'等待领取',issued:now,until:now+20000});return;
     }
@@ -117,7 +119,7 @@ function hub(dir=root(),clock=Date.now){
     const now=clock();
     ensure(typeof key==='string'&&/^[a-f0-9]{64}$/.test(key)&&uuid(p?.id));
     if(p.op==='join'||p.op==='prepare'){
-      ensure(invite&&now<invite.until&&hash(key)===invite.digest&&!devices[p.id]&&(invite.replace||Object.keys(devices).length<64),'邀请无效、过期或终端已登记。');
+      ensure(invite&&now<invite.until&&hash(key)===invite.digest&&!devices[p.id]&&(invite.replace||Object.keys(devices).length<64),'邀请码不对或已过期，或者这台电脑已经加入过。');
       ensure(typeof p.name==='string'&&/^[\p{L}\p{N} _.-]{1,36}$/u.test(p.name)&&typeof p.digest==='string'&&/^[a-f0-9]{64}$/.test(p.digest));
       const prior=archive.filter(x=>x.id===p.id);
       const rev=(prior.at(-1)?.rev||0)+1;
@@ -127,7 +129,7 @@ function hub(dir=root(),clock=Date.now){
         staged={...invite,id:p.id,device};invite=null;
         return {prepared:true,fresh:!!staged.replace||prior.length>0};
       }
-      ensure(!invite.replace&&!prior.length,'请使用新版终端重新接入。');
+      ensure(!invite.replace&&!prior.length,'请把那台电脑上的插件更新后再加入。');
       devices[p.id]=device;
       try{persist();}catch(err){delete devices[p.id];throw err;}
       invite=null;return {joined:true};
@@ -136,7 +138,7 @@ function hub(dir=root(),clock=Date.now){
       ensure(staged.until>now);
       const {replace,device}=staged;
       if(replace){
-        ensure(devices[replace.id]?.rev===replace.rev,'原设备策略已变化，需重新邀请。');
+        ensure(devices[replace.id]?.rev===replace.rev,'旧电脑的规则改过了，请重新生成邀请码。');
         retire(replace.id,{id:p.id,device});
       }else{
         devices[p.id]=device;
@@ -146,12 +148,12 @@ function hub(dir=root(),clock=Date.now){
     }
     const d=devices[p.id];
     if(archive.some(x=>x.id===p.id&&x.digest===hash(key)))return {revoked:true};
-    ensure(d&&d.digest===hash(key),'终端身份未获确认。');
+    ensure(d&&d.digest===hash(key),'主控电脑不认识这台电脑。');
     if(p.op==='activate')return {joined:true};
     const result={policy:d.policy,rev:d.rev,cut:d.cut||0};
     if(p.op==='policy')return result;
     if(p.op==='permit'){
-      ensure(p.rev===d.rev&&permits(d.policy,p.model,p.effort),'主控已暂停咨询或变更模型范围，请刷新。');
+      ensure(p.rev===d.rev&&permits(d.policy,p.model,p.effort),'主控电脑已经暂停，或者改了能用的模型，请刷新。');
       return {allowed:true};
     }
     const job=jobs.get(p.id);
@@ -176,13 +178,13 @@ function hub(dir=root(),clock=Date.now){
     persist();jobs.delete(p.id);return {saved:true};
   }
   async function network(on){
-    ensure(server?.listening&&!opening,'请先启动主控或等待直连初始化。');
+    ensure(server?.listening&&!opening,'请先开始管理其他电脑，或者等直连准备好。');
     if(on&&!link){
       opening=true;
       try{
         const owner=server;
         const next=await direct.listen(dir,server.listeners('request')[0],await direct.address());
-        if(owner!==server||!server?.listening){next.server.close();throw new Notice('主控已停止。');}
+        if(owner!==server||!server?.listening){next.server.close();throw new Notice('已经停止管理。');}
         link=next;
       }finally{opening=false;}
     }
@@ -195,7 +197,7 @@ function hub(dir=root(),clock=Date.now){
   }
   async function start(port=17864){
     if(server?.listening)return server.address().port;
-    ensure(!server,'主控正在启动。');
+    ensure(!server,'正在启动，请稍等。');
     restoreState();ensure(!warning,warning);
     server=http.createServer({requestTimeout:6000,headersTimeout:5000},async(req,res)=>{
       res.setHeader('Content-Type','application/json');res.setHeader('Cache-Control','no-store');
@@ -211,7 +213,7 @@ function hub(dir=root(),clock=Date.now){
     try{
       await new Promise((resolve,reject)=>server.once('error',reject).listen(port,'127.0.0.1',resolve));
       persist();return server.address().port;
-    }catch{server.close();server=null;throw new Notice('主控启动失败，请检查回环端口和本机存储。');}
+    }catch{server.close();server=null;throw new Notice('没能启动。请检查端口 17864 是不是被别的程序占用，硬盘还有没有空间。');}
   }
   function stop(disable=false){if(disable&&server?.listening)persist(false);invite=null;staged=null;
     link?.server.close();link?.server.closeAllConnections();link=null;server?.close();server?.closeAllConnections();server=null;live.clear();jobs.clear();}
@@ -223,14 +225,14 @@ async function call(cfg,op,p={}){
     const body=JSON.stringify({...p,id:cfg.id,op});
     const r=cfg.cert?await direct.request(cfg,body):await fetch(origin(cfg.url)+'/ds-control/v1',{method:'POST',redirect:'error',signal:AbortSignal.timeout(4500),
       headers:{Authorization:'Bearer '+cfg.key,'Content-Type':'application/json'},body});
-    if(r.status===410)throw Object.assign(new Notice('此终端已被主控移除，请使用新邀请重新授权。'),{revoked:true});
-    if(op==='prepare'&&r.status===403)throw new Notice('请检查主控版本、十分钟邀请和设备名称。名称只接受中英文、数字、空格、点、横线与下划线。');
-    if(op==='activate'&&r.status===403)throw Object.assign(new Notice('登记未完成，请使用新的邀请。'),{revoked:true});
-    ensure(r.ok,op==='permit'?'主控未批准本次模型或强度。':'主控未确认身份或请求已过期。');
+    if(r.status===410)throw Object.assign(new Notice('这台电脑已经被主控电脑移除，请用新的邀请码重新加入。'),{revoked:true});
+    if(op==='prepare'&&r.status===403)throw new Notice('没能加入。请检查邀请码有没有超过十分钟，主控电脑的插件是不是新版，名字里有没有特殊符号。名字只能用中文、英文、数字、空格、点、横线和下划线。');
+    if(op==='activate'&&r.status===403)throw Object.assign(new Notice('加入没有完成，请换一个新的邀请码。'),{revoked:true});
+    ensure(r.ok,op==='permit'?'主控电脑未批准使用这个模型或思考强度。':'主控电脑没有认出这台电脑，或者等太久过期了。');
     const data=await r.json();
     if(['policy','beat'].includes(op)){data.policy=policy(data.policy);ensure(Number.isSafeInteger(data.rev));}
     return data;
-  }catch(err){if(err instanceof Notice)throw err;throw new Notice('主控不可达，受管终端已停止新咨询。DS 仍可独立使用。');}
+  }catch(err){if(err instanceof Notice)throw err;throw new Notice('连不上主控电脑，这台电脑暂时不能问 Claude，DeepSeek 照常能用。');}
 }
 function client(dir=root(),binding){
   const file=path.join(dir,'managed.json');
@@ -239,14 +241,14 @@ function client(dir=root(),binding){
   async function config(){
     const stored=read(file);
     if(!stored){
-      ensure(!fs.existsSync(file),'主控记录无效，已暂停咨询。');
-      ensure(!missing(),'管理凭据缺失，已暂停咨询。请恢复原管理凭据或重新接入。');
+      ensure(!fs.existsSync(file),'和主控电脑的连接记录有误，已经暂停问 Claude。');
+      ensure(!missing(),'和主控电脑的连接信息丢了，已经暂停问 Claude。请恢复原来的文件，或者重新加入。');
       return null;
     }
     if(!cached||cached.box!==stored.box){
       const credentials=JSON.parse(await unseal(stored.box));
       if(binding&&!binding.required())await binding.remember();
-      ensure(read(file)?.box===stored.box,'主控绑定有变化，请重试。');
+      ensure(read(file)?.box===stored.box,'和主控电脑的连接有变化，请再试一次。');
       cached={box:stored.box,credentials};
     }
     if(stored.pending){
@@ -262,17 +264,17 @@ function client(dir=root(),binding){
     if(previous){
       let revoked=false;
       try{await current();}catch(err){if(!err.revoked)throw err;revoked=true;}
-      ensure(revoked,'该终端仍在使用原主控。');
+      ensure(revoked,'这台电脑还由原来的主控电脑管理。');
     }
     let cert;
     if(typeof code==='string'&&code.startsWith('DS6.')){
       const parsed=direct.decode(code);url=parsed.url;code=parsed.code;cert=parsed.cert;
     }
     const cfg={url:origin(url),id,key:secret(),cert};
-    ensure(typeof code==='string'&&/^[a-f0-9]{64}$/.test(code),'请填写一次性邀请。');
+    ensure(typeof code==='string'&&/^[a-f0-9]{64}$/.test(code),'请填邀请码。');
     const box=await seal(JSON.stringify(cfg));
     const r=await call({...cfg,key:code},'prepare',{name,digest:hash(cfg.key),prepare:true});
-    ensure(r.prepared===true,'请使用 0.6 或更高版本的主控。');
+    ensure(r.prepared===true,'主控电脑上的插件太旧，请更新到 0.6 或更高版本。');
     const epoch=previous||r.fresh||missing()?randomUUID():undefined;
     atomic(file,JSON.stringify({box,pending:true,epoch}));
     await config();
@@ -285,7 +287,7 @@ function client(dir=root(),binding){
   async function authorize(view,model,effort){
     const cfg=await config();
     if(!cfg&&!view)return;
-    ensure(cfg&&view&&view.binding===hash(cfg.key),'主控绑定有变化，请重试。');
+    ensure(cfg&&view&&view.binding===hash(cfg.key),'和主控电脑的连接有变化，请再试一次。');
     ensure((await call(cfg,'permit',{rev:view.rev,model,effort})).allowed===true);
   }
   // 只对受管且正在执行的咨询查询紧急中止标记。普通暂停保留在途咨询。
@@ -298,7 +300,7 @@ function client(dir=root(),binding){
       busy=true;
       try{
         const latest=await current();
-        if(latest?.binding!==view.binding||latest?.cut>view.rev)stop.abort(new Notice('主控已断开本次咨询。若已发出，结果未知，不会重发。'));
+        if(latest?.binding!==view.binding||latest?.cut>view.rev)stop.abort(new Notice('主控电脑中断了这次提问。如果已经发出去，结果未知，不会重发。'));
       }catch(err){if(err.revoked)stop.abort(err);}finally{busy=false;}
     },2000);
     timer.unref();

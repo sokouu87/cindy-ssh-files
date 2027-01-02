@@ -15,7 +15,7 @@ async function address(){
     const status=JSON.parse(stdout),ip=status.Self.TailscaleIPs.find(tailIP);
     if(status.BackendState==='Running'&&ip)return ip;
   }catch{}
-  throw new Notice('未检测到运行中的 Tailscale IPv4，请先在主控电脑连接私网。');
+  throw new Notice('没有找到 Tailscale。请先在这台电脑上打开 Tailscale 并连上。');
 }
 // 只在内存中生成证书。私钥用当前 Windows 用户 DPAPI 保护，不写入系统信任库。
 async function certificate(dir){
@@ -39,17 +39,17 @@ $c=$r.CreateSelfSigned([DateTimeOffset]::UtcNow.AddMinutes(-5),[DateTimeOffset]:
       atomic(file,await seal(JSON.stringify(pair)));
     }
     return {pfx:Buffer.from(pair.pfx,'base64'),cert:pair.cert};
-  }catch{throw new Notice('无法生成或读取本机 HTTPS 证书。请核对 Windows 用户和 .NET 环境。');}
+  }catch{throw new Notice('没能生成或打开安全证书。请检查是不是原来的 Windows 账号，以及 .NET 能不能用。');}
 }
 async function listen(dir,handler,ip,port=17865){
-  if(!tailIP(ip)&&ip!=='127.0.0.1')throw new Notice('仅能绑定指定私网地址。');
+  if(!tailIP(ip)&&ip!=='127.0.0.1')throw new Notice('只能用 Tailscale 的地址。');
   const pair=await certificate(dir);
   let server;
   try{
     server=https.createServer({pfx:pair.pfx,passphrase:'',minVersion:'TLSv1.2',requestTimeout:6000,headersTimeout:5000},handler);
     await new Promise((resolve,reject)=>server.once('error',reject).listen(port,ip,resolve));
     return {server,cert:pair.cert,url:'https://'+ip+':'+server.address().port};
-  }catch{server?.close();throw new Notice('私网监听失败。请核对 Tailscale 地址和端口。');}
+  }catch{server?.close();throw new Notice('直连没能开启。请检查 Tailscale 有没有连上，端口 17865 是不是被占用。');}
 }
 function encode(link,code){
   return 'DS6.'+Buffer.from(JSON.stringify([link.url,link.cert,code])).toString('base64url');
@@ -64,7 +64,7 @@ function decode(value){
     const x=new X509Certificate(Buffer.from(cert,'base64'));
     if(!x.checkHost(servername)||!x.verify(x.publicKey)||Date.parse(x.validTo)<=Date.now())throw Error();
     return {url,cert,code};
-  }catch{throw new Notice('直连邀请无效或证书已过期。请重新核对。');}
+  }catch{throw new Notice('邀请码不对，或者证书过期了。请重新生成一个。');}
 }
 function request(cfg,body){
   const ca=new X509Certificate(Buffer.from(cfg.cert,'base64')).toString();

@@ -5,12 +5,40 @@ let irvineReady=false,current='desk',pairState={},preview=null,hostPin='',choice
 const shown=(id,yes=true)=>{$(id).hidden=!yes;};
 const set=(id,v)=>{$(id).textContent=v;};
 const names={other:'其他模型',sonnet:'Sonnet',haiku:'Haiku',opus:'Opus',fable:'Fable'};
-const routeName=id=>id==='irvine'?'尔湾':'个人 SSH';
+const routeName=id=>id==='irvine'?'尔湾':'我自己的服务器';
 const number=n=>String((n||0).toLocaleString('zh-CN'));
+
+/* ---------- 播报、焦点 ---------- */
+let sayTimer;
+// One live region that is always present. Visible boxes carry no live role, so nothing is read twice.
+function say(text){
+  clearTimeout(sayTimer);set('say','');
+  if(text)sayTimer=setTimeout(()=>{set('say',text);sayTimer=setTimeout(()=>set('say',''),6000);},60);
+}
 function info(msg,error=false){
-  clearTimeout(noticeTimer);set('notice',msg);shown('notice',!!msg);
+  clearTimeout(noticeTimer);set('notice',msg);
   $('notice').classList.toggle('info',!error);
-  if(msg&&!error)noticeTimer=setTimeout(()=>shown('notice',false),9000);
+  if(msg)say(msg);
+  if(msg&&!error)noticeTimer=setTimeout(()=>set('notice',''),9000);
+}
+const visible=el=>!!el&&el.isConnected&&el.checkVisibility();
+let wanted=null;
+// Never pull focus out of the host window. Apply it once the user is back in the panel.
+function focusOn(el){
+  if(!visible(el))return;
+  if(document.hasFocus()){wanted=null;el.focus();}else wanted=el;
+}
+window.addEventListener('focus',()=>{
+  const el=wanted;wanted=null;
+  if(el)setTimeout(()=>{if((document.activeElement===document.body||!visible(document.activeElement))&&visible(el))el.focus({preventScroll:true});});
+});
+const heading=()=>document.querySelector('#'+current+' h1');
+// Re-rendering must not drop a keyboard or screen reader user at the top of the document.
+function keepFocus(render,fallback){
+  const id=document.activeElement?.id;
+  render();
+  if(!id||visible(document.activeElement)&&document.activeElement!==document.body)return;
+  focusOn(visible($(id))?$(id):visible($(fallback))?$(fallback):heading());
 }
 function badge(id,msg,ok){set(id,msg);$(id).classList.toggle('ok',!!ok);}
 const pickers=new Set(['ensureProject','chooseProject','pick']);
@@ -23,13 +51,13 @@ function rpc(method,params={},onLate){
     const stop=setTimeout(()=>{
       // A native picker can outlive our wait. Only its original view may accept a late result.
       if(onLate&&view===projectView&&pending.get(id)?.acked)lateWorkspace={id,display:onLate};
-      pending.delete(id);reject(Error('尚未收到插件确认，请先刷新核对状态。'));
+      pending.delete(id);reject(Error('插件还没有回应。请先刷新，看看有没有做成。'));
     },picker?300000:['adminCheck','check'].includes(method)?80000:38000);
     const send=()=>bus.postMessage({type:'request',method,id,params});
     const retry=setTimeout(()=>{
       if(!pending.has(id)||pending.get(id).acked)return;
       if(!picker){send();return;}
-      clearTimeout(stop);pending.delete(id);reject(Error('插件还未确认，请先核对窗口和侧栏。'));
+      clearTimeout(stop);pending.delete(id);reject(Error('插件还没有回应。请先看看弹出的窗口和左边的任务列表。'));
     },picker?5000:900);
     pending.set(id,{finish:r=>{
       clearTimeout(stop);clearTimeout(retry);pending.delete(id);
@@ -48,75 +76,211 @@ bus.onmessage=({data})=>{
   if(data.type==='ack')hit.acked=true;
   if(data.type==='result')hit.finish(data.result);
 };
-function tab(name){
-  if(current!==name){clearProject();if(current==='grant')clearChoice();}
-  current=name;
-  if(name!=='control'){$('hubCode').value='';shown('hubCodeBox',false);$('manageCode').value='';}
-  for(const id of ['desk','ssh','grant','usage','control'])shown(id,id===name);
-  document.querySelectorAll('nav [data-tab]').forEach(b=>b.setAttribute('aria-selected',String(b.dataset.tab===name)));
-  window.scrollTo(0,0);info('');
+/* ---------- 页面 ---------- */
+const parents={grantEdit:'grant',quota:'usage',exchange:'usage','device-page':'control',managed:'control',opened:'invite'};
+const pages=['desk','ssh','grant','grantEdit','usage','quota','exchange','invite','opened','control','device-page','managed','help'];
+let trail=[{page:'desk'}],step=0;
+function show(name){
+  if(current!==name){
+    clearProject();
+    if(current==='grantEdit')clearChoice();
+    if(current==='control'){$('hubCode').value='';shown('hubCodeBox',false);}
+    if(current==='managed')$('manageCode').value='';
+  }
+  closeMenu();current=name;
+  for(const id of pages)shown(id,id===name);
+  const top=parents[name]||name;
+  document.querySelectorAll('nav [data-tab]').forEach(b=>{
+    if(b.dataset.tab===top)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current');
+  });
+  retitle();window.scrollTo(0,0);info('');
 }
-function side(id){
-  clearProject();
-  shown('invite',id==='invite');shown('join',id==='join');
-  document.querySelectorAll('[data-view]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.view===id)));
+function retitle(){document.title=heading().textContent;}
+async function load(name){
+  try{
+    if(name==='control')showControl(await rpc('control',{action:'view'}));
+    if(name==='usage')updateReport(await rpc('report'));
+    if((name==='ssh'||name==='desk')&&pairState.busy)await refreshSSH(false);
+    if(name==='opened')showOpened((await rpc('adminDevices')).devices);
+  }catch(err){info(err.message,true);}
 }
-async function copy(id){
+function go(name,arg){
+  trail[step].focus=document.activeElement?.id;
+  trail=trail.slice(0,step+1);trail.push({page:name,arg});step++;
+  return enter();
+}
+function enter(returning=false){
+  const {page,arg,focus}=trail[step];
+  if(page==='device-page')openDevice(arg);
+  show(page);
+  const target=returning&&focus?$(focus):null;
+  if(visible(target)&&target!==heading()){focusOn(target);say(document.title);}
+  else focusOn(heading());
+  return load(page);
+}
+function travel(by){if(trail[step+by]){trail[step].focus=document.activeElement?.id;step+=by;enter(true);}}
+function up(){
+  const parent=parents[current];if(!parent)return;
+  if(trail[step-1]?.page===parent)travel(-1);else go(parent);
+}
+
+/* ---------- 菜单和选择按钮 ---------- */
+let menu;
+function closeMenu(refocus=false){
+  if(!menu)return;
+  const {box,owner}=menu;menu=null;box.remove();owner.setAttribute('aria-expanded','false');
+  if(refocus)focusOn(owner);
+}
+// items: {label,action,checked,disabled,danger,run}
+function openMenu(owner,title,items){
+  const again=menu?.owner===owner;closeMenu();if(again)return;
+  const box=document.createElement('div');box.className='menu';box.setAttribute('role','menu');box.setAttribute('aria-label',title);
+  for(const item of items){
+    const b=document.createElement('button');b.type='button';b.tabIndex=-1;b.textContent=item.label;
+    b.setAttribute('role',item.checked===undefined?'menuitem':'menuitemradio');
+    if(item.checked!==undefined)b.setAttribute('aria-checked',String(item.checked));
+    if(item.disabled)b.setAttribute('aria-disabled','true');
+    if(item.action)b.dataset.action=item.action;
+    if(item.value!==undefined)b.dataset.value=item.value;
+    if(item.danger)b.classList.add('danger');
+    b.onclick=e=>{e.stopPropagation();if(item.disabled)return;closeMenu(true);item.run();};
+    box.append(b);
+  }
+  owner.setAttribute('aria-expanded','true');owner.after(box);menu={box,owner};
+  box.style.top=owner.offsetTop+owner.offsetHeight+4+'px';box.style.left=owner.offsetLeft+'px';
+  const over=box.getBoundingClientRect().right-document.documentElement.clientWidth+8;
+  if(over>0)box.style.left=owner.offsetLeft-over+'px';
+  (box.querySelector('[aria-checked=true]')||box.firstElementChild)?.focus();
+}
+document.addEventListener('pointerdown',e=>{if(menu&&!menu.box.contains(e.target)&&!menu.owner.contains(e.target))closeMenu();});
+// Native selects cannot be browsed by the screen reader inside Cindy. Each one stays as the hidden
+// value store, and a menu button in front of it does the talking.
+function syncPicks(){
+  for(const box of document.querySelectorAll('.pick')){
+    const select=box.querySelector('select'),label=box.querySelector('span');
+    let b=box.querySelector('button');
+    if(!b){
+      b=document.createElement('button');b.type='button';b.id=select.id+'-pick';label.id=select.id+'-name';
+      b.setAttribute('aria-haspopup','menu');b.setAttribute('aria-expanded','false');
+      b.setAttribute('aria-labelledby',label.id+' '+b.id);b.className='value';label.after(b);
+      b.onclick=e=>{
+        e.stopPropagation();
+        openMenu(b,label.textContent,[...select.options].map(o=>({label:o.textContent,value:o.value,checked:o.selected,run(){
+          if(select.value===o.value)return;
+          select.value=o.value;select.dispatchEvent(new Event('change',{bubbles:true}));syncPicks();
+        }})));
+      };
+    }
+    b.textContent=select.selectedOptions[0]?.textContent||'还没选';
+  }
+}
+function ask(title,text,ok){
+  const box=$('ask');
+  set('askTitle',title);set('askText',text);set('askOk',ok);
+  return new Promise(resolve=>{
+    $('askOk').onclick=e=>{e.stopPropagation();box.close('yes');};
+    $('askNo').onclick=e=>{e.stopPropagation();box.close('');};
+    box.onclose=()=>resolve(box.returnValue==='yes');
+    // Start on the harmless choice.
+    box.returnValue='';box.showModal();$('askNo').focus();
+  });
+}
+document.addEventListener('keydown',e=>{
+  if($('ask').open)return;
+  if(menu&&!e.altKey&&!e.ctrlKey){
+    const all=[...menu.box.children],at=all.indexOf(document.activeElement);
+    const to={ArrowDown:(at+1)%all.length,ArrowUp:(at-1+all.length)%all.length,Home:0,End:all.length-1}[e.key];
+    if(to!==undefined){e.preventDefault();all[to].focus();return;}
+    if(e.key==='Escape'||e.key==='Backspace'){e.preventDefault();closeMenu(true);return;}
+    if(e.key==='Tab')closeMenu(true);
+    return;
+  }
+  if(e.altKey&&!e.ctrlKey&&!e.shiftKey&&(e.key==='ArrowLeft'||e.key==='ArrowRight')){
+    e.preventDefault();travel(e.key==='ArrowLeft'?-1:1);return;
+  }
+  if(e.key==='F5'&&!e.ctrlKey){e.preventDefault();$('refresh').click();return;}
+  if(e.key==='Backspace'&&!e.altKey&&!e.ctrlKey&&!e.target.matches('textarea,input:not([type=checkbox]):not([type=radio])')&&parents[current]){
+    e.preventDefault();up();
+  }
+});
+
+async function copy(id,b){
   const field=$(id);if(!field.value)return;
-  try{await navigator.clipboard.writeText(field.value);info('已复制。');}
-  catch{field.focus();field.select();info('内容已选中，请按 Ctrl+C 复制。');}
+  const done=()=>{b.classList.add('copied');setTimeout(()=>b.classList.remove('copied'),2000);};
+  try{await navigator.clipboard.writeText(field.value);done();return;}catch{}
+  // Cindy may refuse the async clipboard. The copy event keeps focus where it is.
+  let ok=false;
+  const fill=e=>{e.clipboardData.setData('text/plain',field.value);e.preventDefault();ok=true;};
+  document.addEventListener('copy',fill,{once:true});
+  try{document.execCommand('copy');}catch{}
+  document.removeEventListener('copy',fill);
+  if(ok){done();return;}
+  field.focus();field.select();info('没能自动复制，已经帮你选中了，请按 Ctrl+C。',true);
 }
 function option(value,name){const x=document.createElement('option');x.value=value;x.textContent=name;return x;}
-function row(root,title,detail,button){
+function row(root,title,detail,button,tag='h3'){
   const box=document.createElement('div');box.className='item';
-  const inner=document.createElement('div'),b=document.createElement('b'),note=document.createElement('p');
+  const inner=document.createElement('div'),b=document.createElement(tag),note=document.createElement('p');
   b.textContent=title;note.textContent=detail;inner.append(b,note);box.append(inner);if(button)box.append(button);root.append(box);
 }
-function usage(data){
+let usageRequest=0,usageApplied=0,grantVersion=-1;
+function usage(data,request){
+  const version=Number.isSafeInteger(data.grantVersion)?data.grantVersion:0;
+  if(version<grantVersion||version===grantVersion&&request<usageApplied)return false;
+  grantVersion=version;usageApplied=request;
   const {projects,last}=data;
-  badge('grantCount',projects.length+' 个项目',projects.length>0);
+  badge('grantCount',projects.length+' 个',projects.length>0);
   const list=$('grants');list.replaceChildren();
-  if(!projects.length)row(list,'还没有项目记录','配对后可以直接工作。用过的项目会出现在这里。');
+  if(!projects.length){const p=document.createElement('p');p.textContent='还没有项目';list.append(p);}
   for(const p of projects){
-    const b=document.createElement('button');b.textContent='撤销';b.dataset.action='revoke';b.dataset.key=p.key;
-    const count=p.limit==='unlimited'?p.used+' 次 · 每日不限次':p.used+' / '+p.limit+' 次';
-    row(list,p.name,(p.automatic?'自动 · ':'')+routeName(p.site)+' · '+names[p.model]+(p.ccRole==='lead'?' · CC 主导':p.ccRole==='research'?' · DS 主导，CC 仅联网查文献':p.literature?' · DS 主导，保留原调研授权':' · DS 主导')+' · 今日 '+count+' · '+(p.includeSubdirs?'包含子目录':p.automatic?'按本机默认':'仅此目录'),b);
+    const b=document.createElement('button');b.textContent='取消授权';b.dataset.action='revoke';b.dataset.key=p.key;b.id='revoke-'+p.key;
+    b.setAttribute('aria-label','取消授权 '+p.name);b.className='danger';
+    const count=p.limit==='unlimited'?p.used+' 次':p.used+' / '+p.limit+' 次';
+    row(list,p.name,[p.ccRole==='lead'?'Claude 干活':p.ccRole==='research'?'DeepSeek 干活，Claude 只上网查文献':p.literature?'DeepSeek 干活，Claude 仍可查资料':'DeepSeek 干活',
+      names[p.model],routeName(p.site),p.includeSubdirs?'包括子文件夹':p.automatic?'按这台电脑的默认设置':'只有这个文件夹','今天 '+count].join(' · '),b);
   }
-  set('last',last?'上次咨询 · '+routeName(last.site)+' · '+new Date(last.ts).toLocaleString('zh-CN')+' · '+
-    (last.status==='ok'?'收到回复':last.code==='SUBSCRIPTION_LIMIT'?'Claude 订阅已达上限，本次未计入项目额度':last.code==='SUBSCRIPTION_PARTIAL'?'Claude 订阅已达上限，请核对已执行的步骤':last.code==='LOGIN_REQUIRED'?'登录已过期，请在新机接入中重新登录本人 Claude':last.code==='DENIED'?'请求被拒绝，请检查 Claude 登录和终端的模型权限':last.status==='not-sent'?'未发送':last.status==='reserved'?'等待回执':'结果未知，未重发'):'');
+  set('last',last?'上次问 Claude · '+routeName(last.site)+' · '+new Date(last.ts).toLocaleString('zh-CN')+' · '+
+    (last.status==='ok'?'收到回答':last.code==='SUBSCRIPTION_LIMIT'?'Claude 额度用完了，这次没有算进项目次数':last.code==='SUBSCRIPTION_PARTIAL'?'Claude 额度用完了，任务可能只做了一半，请看看做到哪一步':last.code==='LOGIN_REQUIRED'?'Claude 登录过期了，请到「连接 Claude」重新登录':last.code==='DENIED'?'Claude 拒绝了，请检查有没有登录、这台电脑能不能用这个模型':last.status==='not-sent'?'没有发出去':last.status==='reserved'?'还在等结果':'不知道有没有成功，没有重发'):'');
+  return true;
 }
-function clearChoice(){choice=null;shown('consent',false);}
+
+/* ---------- 项目授权 ---------- */
+let grantRevision=0;
+function clearChoice(){grantRevision++;choice=null;shown('consent',false);}
 function roleNote(role){
-  if(role==='lead')return 'CC 主导。本轮任务、同授权下近期 CC 对话和必要工具结果会发往 Claude。可联网、读写项目、运行 PowerShell、使用 Cindy 工具并按需向 DS 求助。命令可访问项目外，审批沿用 Cindy。文献检索由 DS 用 Crossref 复核。多步操作会消耗更多订阅用量。';
-  if(role==='research')return 'CC 联网调研。研究主题发给 Claude，可搜索和读取公开网页。常规任务仍由 DS 负责。';
-  return 'DS 主导。Claude 只提供文字建议，按需接收本轮问题和必要片段。';
+  if(role==='lead')return '由 Claude 干活。这次的任务、这个项目最近和 Claude 的对话，以及需要的运行结果，都会发给 Claude。它可以上网、读写这个项目的文件、运行 PowerShell、使用 Cindy 的工具，需要时找 DeepSeek 帮忙。命令有可能动到这个文件夹以外的文件，要不要你点同意，看 Cindy 的权限设置。这样会用掉更多 Claude 额度。';
+  if(role==='research')return 'Claude 只负责上网查资料。你要查的主题会发给 Claude，它可以搜索和看公开网页。其他活还是 DeepSeek 干。';
+  return '由 DeepSeek 干活。Claude 只用文字出主意，需要时才把这次的问题和有关的片段发给它。';
 }
 function chooseRole(){
   clearChoice();
   const role=$('ccRole').value;
-  set('ccScope',role==='lead'?'CC 执行并检查结果，遇阻请 DS 协助。文献检索由 DS 用 Crossref 复核。':'DS 执行任务，按需请 Claude 提供文字建议。');
+  set('ccScope',role==='lead'?'Claude 动手做并检查结果，遇到困难找 DeepSeek 帮忙。查到的文献由 DeepSeek 到 Crossref 再核对。':'DeepSeek 动手做，需要时请 Claude 用文字出主意。');
   for(const opt of $('model').options){
-    if(opt.dataset.effort)opt.textContent=names[opt.value]+' · '+(role==='text'?opt.dataset.effort:opt.dataset.ccEffort);
+    if(opt.dataset.effort)opt.textContent=names[opt.value]+' · 思考强度'+(levels[role==='text'?opt.dataset.effort:opt.dataset.ccEffort]||opt.dataset.effort);
   }
+  syncPicks();
 }
 function resetModels(keepRole=false){
   shown('ccOptions',$('site').value==='ssh');
-  set('modelTip',$('site').value==='ssh'?'例如「用 Opus 5.6 检查项目」，仅本轮有效。项目默认模型保持不变。说「只用 DS」可跳过 Claude。':'旧尔湾连接仅支持文字咨询，不能锁定具体版本。');
-  if(keepRole!==true||$('site').value!=='ssh'){
-    $('ccRole').value=$('site').value==='ssh'?'lead':'text';
-  }
+  const old=$('site').value!=='ssh';
+  set('modelTip',old?'尔湾这个旧连接只能让 Claude 用文字回答，不能指定具体版本。':'');shown('modelTip',old);
+  if(keepRole!==true||old)$('ccRole').value=old?'text':'lead';
+  checked='';$('model').replaceChildren(option('','请先检查 Claude 能不能用'));$('pick').disabled=true;
+  shown('grantOptions',false);set('linkNote','');$('loadModels').classList.add('primary');
   chooseRole();
-  clearChoice();checked='';$('model').replaceChildren(option('','请先检测'));$('model').disabled=true;$('pick').disabled=true;
-  set('linkNote','读取目录或核验登录不会向 Claude 提问。');
 }
+
+/* ---------- 连接 Claude ---------- */
+let phaseSeen;
 function clearPin(){
   hostPin='';$('trust').checked=false;$('finish').disabled=true;shown('confirmFields',false);
-  $('renewLogin').checked=false;shown('renewRow',false);
+  $('renewLogin').checked=false;shown('renewRow',false);$('relogin').setAttribute('aria-expanded','false');
 }
 function renderSSH(s){
   // Pairing changes do not invalidate a local workspace selection on the desk.
   if(current!=='desk'&&pairState.ready!==undefined&&(s.ready!==pairState.ready||!!s.busy!==!!pairState.busy||s.serverFingerprint!==pairState.serverFingerprint)){
-    if(folderPending||lateWorkspace)info('接入状态已变化，请先核对原窗口和侧栏。');
+    if(folderPending||lateWorkspace)info('连接有变化，请先看看刚才的窗口和左边的任务列表。');
     clearProject();
   }
   pairState=s;clearTimeout(timer);
@@ -126,57 +290,83 @@ function renderSSH(s){
   shown('siteChoice',!single);
   const site=s.ready?'ssh':'irvine';
   if(single&&$('site').value!==site){$('site').value=site;resetModels();}
-  set('loadModels',single?'检查 '+routeName(site)+' 连接':'检查顾问连接');
-  clearPin();preview=null;
   const phase=s.busy?'busy':s.stage||'blocked';
+  const moved=phaseSeen!==undefined&&phaseSeen!==phase,inside=$('join').contains(document.activeElement)||document.activeElement===document.body;
+  phaseSeen=phase;
+  clearPin();preview=null;
   const n=({start:1,key:2,reply:3,login:4,ready:4})[phase]||0;
-  const labels={start:'输入邀请',key:'继续生成公钥',reply:'核对公钥和回执',login:'登录本人 Claude',ready:'个人 SSH 已配对',busy:'等待本机窗口',blocked:'检查原有配对'};
-  set('sshTitle',labels[phase]);badge('sshStep',s.ready?'已配对':n?n+' / 4':s.busy?'进行中':'需检查',s.ready);
+  const labels={start:'填写邀请码',key:'生成公钥',reply:'发出申请，等回执',login:'登录 Claude',ready:'服务器已经连好',busy:'请在弹出的窗口里操作',blocked:'以前的连接有问题'};
+  set('sshTitle',labels[phase]);badge('sshStep',s.ready?'已连好':n?'第 '+n+' 步，共 4 步':s.busy?'进行中':'有问题',s.ready);
   [...$('track').children].forEach((x,i)=>x.classList.toggle('done',i<n));
-  set('sshState',s.ready?'已在这台电脑配对，实际提问以回执为准':s.busy?'正在接入':s.stage==='blocked'?'需要核对本机记录':n>1?'接入待继续':'尚未配对');
-  const title=s.user?s.user+' @ '+s.address+' · '+s.port:'';
-  set('sshInfo',s.busy?'请在刚打开的本机窗口完成操作。结束后这里会自动刷新。':s.reason||title||'独立密钥只留在这台电脑。已有 1.3.0 配对可直接复用。');
+  set('sshState',s.ready?'已经连好':s.busy?'正在连接':s.stage==='blocked'?'以前的连接记录有问题，请检查':n>1?'做了一半，可以接着做':'还没连接');
+  set('deskSsh',s.ready?'查看连接':n>1?'继续连接':'连接');
+  set('sshInfo',s.busy?'请到刚弹出的窗口里操作，做完这里会自动更新。':s.reason||(s.user?s.user+' @ '+s.address+' · '+s.port:''));
   shown('needs',!!s.need);
-  set('needText',({platform:'需要 Windows x64。',powershell:'需要 Windows PowerShell。',openssh:'请启用 Windows OpenSSH 客户端。',node:'需要 Windows x64 官方 Node.js 24 以上版本。'})[s.need]||'');
+  set('needText',({platform:'这台电脑不支持，需要 64 位（x64）的 Windows。',powershell:'没有找到 Windows PowerShell，需要先装好。',openssh:'请先在 Windows 的可选功能里开启“OpenSSH 客户端”。',node:'请先安装官方的 64 位 Node.js，24 或更高版本。'})[s.need]||'');
   shown('install',s.need==='node'&&s.winget);
   shown('joinFields',!s.need&&phase==='start');
   shown('pairFields',!s.need&&phase==='key');
   shown('replyFields',!s.need&&phase==='reply');
-  shown('sshCheck',s.ready);shown('toGrant',s.ready);shown('joinProject',!!s.ready&&!s.busy);
-  if(phase==='key'){preview=s;set('pairInfo','此电脑已有未完成的申请，继续使用相同身份。');}
-  $('publicLine').value=s.publicKey||'';set('pubFp','新机指纹　'+(s.keyFingerprint||''));
+  shown('readyRow',!!s.ready);
+  if(phase==='key'){preview=s;set('pairInfo','上次做了一半，会接着用原来的公钥');}
+  $('publicLine').value=s.publicKey||'';set('pubFp','这台电脑的公钥指纹　'+(s.keyFingerprint||''));
   if((phase==='login'||phase==='ready')&&!s.need){
-    hostPin=s.serverFingerprint;shown('confirmFields');set('serverFp','已记录的主机指纹　'+hostPin);
-    shown('renewRow');set('finish',s.ready?'打开本机窗口检查或登录':'打开本机窗口完成登录');
+    hostPin=s.serverFingerprint;shown('confirmFields',phase==='login');set('serverFp','已记录的服务器指纹　'+hostPin);
+    shown('renewRow');
   }
+  set('finish',s.ready?'打开窗口检查或登录':'打开窗口登录 Claude');
   const last=s.last;
-  set('sshResult',last&&!last.ok?last.reason:s.ready?'已保存个人 SSH 配对。可随时复查登录，不会重复创建用户。':'');
-  if(s.busy)timer=setTimeout(()=>refreshSSH(false).catch(e=>info(e.message,true)),2400);
+  set('sshResult',last&&!last.ok?last.reason:'');
+  if(s.busy)timer=setTimeout(()=>{if(current==='ssh'||current==='desk')refreshSSH(false).catch(e=>info(e.message,true));},2400);
+  if(moved&&current==='ssh'){
+    if(inside)focusOn($('sshTitle'));else say(labels[phase]);
+    if(last&&!last.ok)say(last.reason);
+  }
 }
-async function refreshSSH(recheck=true){renderSSH(await rpc('sshView',{recheck}));}
-async function refresh(){
+let sshId=0,refreshId=0;
+async function updateSSH(method,params){
+  clearTimeout(timer);
+  const id=++sshId,view=projectView,revision=grantRevision,page=current;
+  // A background login can finish while the desk is waiting for a local folder.
+  const deskPoll=page==='desk'&&method==='sshView'&&!params.recheck;
+  const valid=()=>id===sshId&&page===current&&revision===grantRevision&&(deskPoll||view===projectView);
+  let state;
+  try{state=await rpc(method,params);}
+  catch(err){if(valid())throw err;return false;}
+  if(!valid())return false;
+  renderSSH(state);return true;
+}
+function refreshSSH(recheck=true){return updateSSH('sshView',{recheck});}
+async function refresh(initial=false){
+  const id=++refreshId,revision=grantRevision,request=++usageRequest,view=projectView;
   const data=await rpc('view');
-  set('version',data.version);set('build','文件、编程与联网');
-  set('personalTip',data.personal?(data.ssh.ready?'个人 SSH 已配对。新项目由 CC 主导，遇阻请 DS 协助。':'未完成个人 SSH 配对，当前可用 DS。配对后新项目由 CC 主导。')+'说「只用 DS」可跳过 CC。':'受管设备按主控策略和项目授权协作。');
+  if(id!==refreshId||!initial&&view!==projectView)return false;
+  if(!usage(data.usage,request)||revision!==grantRevision)return false;
+  set('version',data.version);
+  set('personalTip',data.personal?(data.ssh.ready?'新项目默认由 Claude 干活，遇到困难找 DeepSeek 帮忙。':'现在只能用 DeepSeek。'):'这台电脑由主控电脑管理，能不能用 Claude，看主控电脑的规则和项目授权。');
   const prev=$('account').value;
   $('account').replaceChildren(...data.accounts.map(a=>option(a.id,a.name)));
   if(data.accounts.some(a=>a.id===prev))$('account').value=prev;
   else if(data.current)$('account').value=data.current;
-  if(!data.accounts.length)$('account').append(option('','请先在工作台管理账号'));
-  badge('ready',data.accounts.length?'已配置账号':'需配置账号',data.accounts.length);
-  set('oldState',data.irvine?'已安装 0.20.5，需核对实际提问权限':'没有检测到兼容的 0.20.5 终端');
+  if(!data.accounts.length)$('account').append(option('','请先到「工作台」添加 DeepSeek 账号'));
+  shown('accountPick',data.accounts.length!==1);
+  set('ready',data.accounts.length?'已有账号，还没检查':'还没有账号');
+  set('oldState',data.irvine?'已安装 0.20.5，能不能提问要检查一下':'没有找到能用的 0.20.5 版');
   irvineReady=!!data.irvine;
   if(data.ssh.ready&&(!data.irvine||!checked))$('site').value='ssh';
-  renderSSH(data.ssh);usage(data.usage);resetModels();
+  renderSSH(data.ssh);resetModels();return true;
 }
+
+/* ---------- 用量 ---------- */
 let meter;
 function renderReport(){
   if(!meter)return;
-  const {here,peers}=meter,week=$('period').value==='week';
-  const label=x=>(x===here?'本机 ':'快照 ')+x.device.slice(0,8);
+  const {here,peers}=meter,week=document.querySelector('[name=period]:checked').value==='week';
+  const label=x=>x===here?'这台电脑':'导入的电脑 '+x.device.slice(0,8);
   const active=[here,...peers].filter(x=>$('device').value==='all'||x.device===$('device').value);
   set('day',week?here.week.slice(5)+' 至 '+here.day.slice(5):here.day);
-  set('coverage',active.length+' 台设备 · '+(active.some(x=>x!==here)?'外部快照为手动导入，未核验来源。':'仅含本机已记录的请求。'));
+  const outside=active.some(x=>x!==here);
+  set('coverage',outside?active.length+' 台电脑。其他电脑的用量是手动导入的，没有核实过来源。':'');
   const sums={ds:0,claude:0},confirmed=new Set(),incomplete=new Set();
   let pendingCount=0,missing=0;
   const list=$('counts');list.replaceChildren();
@@ -196,293 +386,431 @@ function renderReport(){
     }
     const h=document.createElement('h3');h.textContent=label(device);list.append(h);
     const time=document.createElement('p');time.className='small';
-    time.textContent='采集于 '+new Date(device.ts).toLocaleString('zh-CN');list.append(time);
-    if(!groups.size)row(list,device.day<here.day?'尚无今日快照':'所选时段暂无记录','未提供的数据不参与汇总。');
+    time.textContent='更新时间：'+new Date(device.ts).toLocaleString('zh-CN');list.append(time);
+    if(!groups.size){const p=document.createElement('p');p.textContent=device.day<here.day?'还没有今天的用量，没算进去':'没有记录';list.append(p);}
     for(const g of groups.values()){
-      const site=g.site==='ds'?'DS':g.site==='legacy'?'Claude · 旧版站点未知':g.site==='irvine'?'Claude · 尔湾':'Claude · SSH '+g.site.slice(4);
-      row(list,site+' · '+(names[g.model]||g.model)+' · '+g.calls+' 次已确认',
-        (g.calls?'输入 '+number(g.input)+'　输出 '+number(g.output)+'　读缓存 '+number(g.cacheRead)+'　写缓存 '+number(g.cacheWrite):'无已确认用量')+
-        (g.pending?'　待回执 '+g.pending:'')+(g.unknown?'　未知 '+g.unknown:''));
+      const site=g.site==='ds'?'DeepSeek':g.site==='legacy'?'Claude · 旧版记录，不知道走哪台服务器':g.site==='irvine'?'Claude · 尔湾':'Claude · 我的服务器 '+g.site.slice(4);
+      row(list,site+' · '+(names[g.model]||g.model),
+        g.calls+' 次'+(g.calls?' · 输入 '+number(g.input)+' · 输出 '+number(g.output)+' · 读取缓存 '+number(g.cacheRead)+' · 写入缓存 '+number(g.cacheWrite):'')+
+        (g.pending?' · 还在等结果 '+g.pending:'')+(g.unknown?' · 结果不明 '+g.unknown:''),null,'h4');
     }
   }
   const unavailable=active.every(x=>!week&&x.day<here.day);
   for(const id of ['ds','claude']){
-    set(id==='ds'?'dsTokens':'ccTokens',unavailable||(!confirmed.has(id)&&incomplete.has(id))?'—':number(sums[id]));
+    set(id==='ds'?'dsTokens':'ccTokens',unavailable||(!confirmed.has(id)&&incomplete.has(id))?'未知':number(sums[id]));
   }
   shown('unknown',!!(pendingCount+missing));
-  set('unknown',pendingCount+' 笔待回执，'+missing+' 笔结果或用量未知，未计入 Token。');
+  set('unknown',[pendingCount&&pendingCount+' 次还在等结果',missing&&missing+' 次结果或用量不明'].filter(Boolean).join('，')+'，没有算进总数。');
 }
-const weightTitles={sonnet:'Sonnet',opus:'Opus',haiku:'Haiku',fable:'Fable',input:'普通输入',output:'输出',read:'缓存读取',write:'缓存写入'};
+const weightTitles={sonnet:'Sonnet',opus:'Opus',haiku:'Haiku',fable:'Fable',input:'输入',output:'输出',read:'读取缓存',write:'写入缓存'};
 const stamp=t=>new Date(t).toLocaleString('zh-CN',{hour12:false});
 const decimal=n=>Number(n.toFixed(3)).toString();
+// Plain text instead of spin fields, so arrow keys can never change a value by accident.
+const two=n=>String(n).padStart(2,'0');
+function timeText(ms){const t=new Date(ms);return t.getFullYear()+'-'+two(t.getMonth()+1)+'-'+two(t.getDate())+' '+two(t.getHours())+':'+two(t.getMinutes());}
+function readTime(text){
+  const m=/^(\d{4})\D+(\d{1,2})\D+(\d{1,2})\D+(\d{1,2})\s*[:：点]\s*(\d{1,2})(?:\s*[:：]\s*(\d{1,2}))?\D*$/.exec(text.trim());
+  if(!m)return NaN;
+  const [y,mo,d,h,mi,s]=m.slice(1).map(x=>Number(x||0)),t=new Date(y,mo-1,d,h,mi,s);
+  return t.getFullYear()===y&&t.getMonth()===mo-1&&t.getDate()===d&&h<24&&mi<60&&s<60?t.getTime():NaN;
+}
+const readNumber=text=>/^\s*\d+(\.\d+)?\s*%?\s*$/.test(text)?parseFloat(text):NaN;
+function wrong(id,msg){focusOn($(id));return Error(msg);}
 function renderQuota(q){
   const last=q.latest;
   const live=last&&!q.expired;
-  set('qState',!last?'等待读数':q.expired?'已重置':q.stale?'读数过期':q.reason?'暂不可估':'可信度 · '+q.confidence);
-  set('qUsed',live?decimal(last.used)+'% 已用':'—');
+  set('qState',!last?'还没填':q.expired?'已重置':q.stale?'数字太旧':q.reason?'还估不出来':'可信度：'+q.confidence);
+  shown('qState',!!last);
+  set('qUsed',live?'已用 '+decimal(last.used)+'%':'还没填');
+  set('qBrief',live?'已用 '+decimal(last.used)+'%'+(q.stale?'，数字太旧':''):last?'已重置，请填新的数字':'还没填');
   shown('qBar',!!live);$('qBar').value=live?last.used:0;
-  set('qTimes',last?(q.expired?'上次已用 '+last.used+'% · ':'')+'采集 '+stamp(last.ts)+' · 重置 '+stamp(last.reset):'从官方页面记录本周已用百分比和重置时间。');
-  set('qSummary',q.reason||('已分摊 '+decimal(q.covered)+' 个百分点，未归因 '+decimal(q.unassigned)+' 个百分点。'));
-  set('qBasis',live?'窗口起点 '+stamp(q.start)+' · '+q.samples+' 次读数 · '+q.intervals.filter(x=>!x.reason).length+' 个可核对区间 · 未归因 '+decimal(q.unassigned)+' 个百分点（含首次读数）。':'等待当前窗口的读数。');
+  set('qTimes',last?(q.expired?'上次已用 '+last.used+'% · ':'')+'填写 '+stamp(last.ts)+' · 重置 '+stamp(last.reset):'');
+  set('qSummary',q.reason||('已经分到每台电脑的有 '+decimal(q.covered)+' 个百分点，还有 '+decimal(q.unassigned)+' 个百分点不知道是谁用的。'));
+  set('qBasis',live?'本周期开始 '+stamp(q.start)+' · '+q.samples+' 次填写 · '+q.intervals.filter(x=>!x.reason).length+' 段能对得上 · 不知道是谁用的 '+decimal(q.unassigned)+' 个百分点（包括第一次填写之前用掉的）。':'请先填写这个周期的官方数字');
   $('qDevices').replaceChildren();$('qIntervals').replaceChildren();
+  if(!q.devices.length){const p=document.createElement('p');p.textContent='还估不出来';$('qDevices').append(p);}
   for(const d of q.devices){
-    const label=(d.id===meter.here.device?'本机 ':'快照 ')+d.id.slice(0,8);
-    const estimate=d.points===null?'暂不可估':decimal(d.points)+' 个百分点';
-    const detail='已记录加权占比 '+(d.share===null?'—':decimal(d.share*100)+'%')+' · '+(!d.from?'旧快照缺明细':d.ts<last.ts?'快照待更新':'截至 '+stamp(last.ts));
-    row($('qDevices'),label+' · '+estimate,detail+(d.points===null?'':' · 取整影响约 ±'+decimal(d.rounding)+'，权重敏感度 '+decimal(d.variation)+' 个百分点'));
+    const label=d.id===meter.here.device?'这台电脑':'导入的电脑 '+d.id.slice(0,8);
+    const estimate=d.points===null?'还估不出来':decimal(d.points)+' 个百分点';
+    const detail='占已记录用量的 '+(d.share===null?'多少还不知道':decimal(d.share*100)+'%')+' · '+(!d.from?'导入的用量太旧，缺少明细':d.ts<last.ts?'请重新导入这台电脑的用量':'截至 '+stamp(last.ts));
+    row($('qDevices'),label+' · '+estimate,detail+(d.points===null?'':' · 四舍五入可能差 ±'+decimal(d.rounding)+'，换算影响 '+decimal(d.variation)+' 个百分点'));
   }
-  for(const x of [...q.intervals].reverse())row($('qIntervals'),stamp(x.from)+' 至 '+stamp(x.to),x.fromUsed+'% → '+x.toUsed+'% · 增加 '+decimal(x.delta)+' 个百分点 · '+(x.reason||'已按回执分摊'));
+  for(const x of [...q.intervals].reverse())row($('qIntervals'),stamp(x.from)+' 至 '+stamp(x.to),x.fromUsed+'% → '+x.toUsed+'% · 增加 '+decimal(x.delta)+' 个百分点 · '+(x.reason||'已按用量分到每台电脑'),null,'h4');
   shown('qUndo',!!last);shown('qConfirm',!!live);
-  if(live){
-    const t=new Date(last.reset);
-    $('qReset').value=new Date(t.getTime()-t.getTimezoneOffset()*60000).toISOString().slice(0,16);
-  }else $('qReset').value='';
+  $('qReset').value=live?timeText(last.reset):'';
   $('qClean').checked=false;
   $('qWeights').replaceChildren();
   for(const [k,v] of Object.entries(q.weights)){
     const label=document.createElement('label'),field=document.createElement('input');
-    label.textContent=weightTitles[k];field.type='number';field.min='0.01';field.max='100';field.step='any';field.value=v;field.id='weight-'+k;
+    label.textContent=weightTitles[k];field.type='text';field.inputMode='decimal';field.value=v;field.id='weight-'+k;
     label.append(field);$('qWeights').append(label);
   }
 }
 function updateReport(data){
   meter=data;renderQuota(data.quota);
   const select=$('device'),prev=select.value;
-  select.replaceChildren(option('all','全部设备'),option(data.here.device,'本机 '+data.here.device.slice(0,8)),
-    ...data.peers.map(x=>option(x.device,'快照 '+x.device.slice(0,8))));
+  select.replaceChildren(option('all','全部电脑'),option(data.here.device,'这台电脑'),
+    ...data.peers.map(x=>option(x.device,'导入的电脑 '+x.device.slice(0,8))));
   if([...select.options].some(x=>x.value===prev))select.value=prev;
+  shown('devicePick',!!data.peers.length);
+  set('peerBrief',data.peers.length?'已导入 '+data.peers.length+' 台':'没有导入');
   $('outgoing').value=data.tooLarge?'':JSON.stringify(data.here);
-  $('outgoing').placeholder=data.tooLarge?'快照超过交换上限，本机统计仍可查看。':'';
-  document.querySelector('[data-copy="outgoing"]').disabled=data.tooLarge;
-  renderReport();
+  $('outgoing').placeholder=data.tooLarge?'用量记录太多，没法复制给别的电脑':'';
+  $('copyOutgoing').disabled=!!data.tooLarge;
+  syncPicks();renderReport();
 }
-$('device').onchange=$('period').onchange=renderReport;
-function showControl(v){
-  set('hubStatus',v.warning||(v.running?'运行中 · 回环端口 17864 · '+v.devices.length+' 台已登记':'主控未运行'));
-  shown('hubStart',!v.running);shown('hubStop',v.running);shown('hubInvite',v.running);
-  shown('hubDirect',v.running&&!v.direct);shown('hubLocal',!!v.direct||v.retryDirect);
-  set('directStatus',v.direct?'私网直连已开启 · '+v.direct+' · 生成的邀请已包含地址与证书。':v.retryDirect?'私网直连尚未恢复。请确认 Tailscale 在线后重试，或关闭直连以取消下次启动时重试。':'私网直连关闭。可使用原有隧道或 HTTPS 反向代理。');
+$('device').onchange=renderReport;
+for(const r of document.querySelectorAll('[name=period]'))r.onchange=renderReport;
+
+/* ---------- 主控 ---------- */
+let hub={devices:[],projects:[],history:[]},draft=null;
+const levels={low:'低',medium:'中',high:'高',xhigh:'很高',max:'极高'};
+const stages={'授权':'测试项目','隔离':'没同意的文件夹','配对':'服务器连接','DS':'DeepSeek','PowerShell':'运行命令','用量':'用量记录'};
+const jobs={'等待领取':'等待对方开始','执行中':'正在测试'};
+const testing=d=>['执行中','等待领取'].includes(d.job);
+const line=(root,text,cls)=>{const p=document.createElement('p');p.textContent=text;if(cls)p.className=cls;root.append(p);};
+const scope=p=>p.models.map(k=>names[k]).join('、')+'，思考强度最高到“'+levels[p.max]+'”';
+function deviceState(d){return [d.online?'在线':'离线',d.policy.paused?'已暂停':'可以用',d.confirmed?'规则已生效':'规则还没生效'].join(' · ');}
+function showControl(v){keepFocus(()=>renderControl(v),current==='control'?'devicesTitle':undefined);}
+function renderControl(v){
+  closeMenu();hub=v;
+  set('hubStatus',v.warning||(v.running?'正在管理 · 已加入 '+v.devices.length+' 台电脑':'还没开始管理'));
+  shown('hubStart',!v.running);shown('hubInvite',v.running);
+  shown('hubMore',!!(v.running||v.direct||v.retryDirect));
+  set('directStatus',v.direct?'Tailscale 直连已开启 · '+v.direct:v.retryDirect?'Tailscale 直连还没恢复，请确认 Tailscale 已经连上。':'');
+  shown('devices',!!(v.running||v.devices.length||v.history.length));
   shown('removedList',!!v.history.length);$('removedRows').replaceChildren();
   for(const h of [...v.history].reverse()){
-    row($('removedRows'),h.name+' · '+h.id.slice(0,8),stamp(h.at)+' · '+(h.replacement?'已换至 '+h.replacement.slice(0,8):'已撤权')+
+    row($('removedRows'),h.name+' · '+h.id.slice(0,8),stamp(h.at)+' · '+(h.replacement?'已换成 '+h.replacement.slice(0,8):'已移除')+
       ' · 原指纹 '+h.fingerprint+(h.success?' · 上次成功 '+stamp(h.success):''));
   }
   $('hubCode').value=v.code||'';shown('hubCodeBox',!!v.code);
   if(v.code)setTimeout(()=>{if($('hubCode').value===v.code){$('hubCode').value='';shown('hubCodeBox',false);}},600000);
-  set('managedStatus',v.missing?'管理凭据缺失，咨询已暂停。请恢复原凭据或重新接入主控。':v.revoked?'授权已失效。请用新邀请接入，并重新授权项目。':!v.bound?'未接入 · 保持原有咨询方式':!v.last?'已绑定，待主控确认':
-    '已接入 · 指纹 '+v.last.fingerprint+' · '+(v.last.policy.paused?'已暂停':v.last.policy.models.map(k=>names[k]).join(' / ')+' · 最高 '+v.last.policy.max)+' · '+stamp(v.last.at));
-  shown('manageJoin',!v.bound||v.revoked);shown('probeSettings',v.bound&&!v.revoked);
-  $('probeProject').replaceChildren(option('','请选择独立测试项目'),...v.projects.map(x=>option(x.key,x.name)));
+  const joined=v.bound&&!v.revoked;
+  set('managedStatus',v.missing?'和主控电脑的连接信息丢了，已经暂停问 Claude。请恢复原来的文件，或者重新加入。':v.revoked?'主控电脑已经不认这台电脑了。请用新的邀请码重新加入，再重新设置项目。':!v.bound?'没有加入':!v.last?'已提交，等主控电脑确认':
+    '已加入 · '+(v.last.policy.paused?'已暂停':scope(v.last.policy))+' · 指纹 '+v.last.fingerprint+' · '+stamp(v.last.at));
+  set('managedBrief',v.missing?'连接信息丢了，已经暂停问 Claude':v.revoked?'主控电脑已经不认这台电脑':!v.bound?'没有加入':!v.last?'等主控电脑确认':v.last.policy.paused?'已加入，已暂停':'已加入');
+  set('goManaged',joined?'远程测试':'加入主控电脑');
+  shown('manageJoin',!v.bound||!!v.revoked);shown('probeSettings',!!joined);
+  $('probeProject').replaceChildren(option('','请选一个专门用来测试的项目'),...v.projects.map(x=>option(x.key,x.name)));
   $('probeProject').value=v.selected||'';$('allowProbe').checked=false;
-  set('probeState',v.testing?'检查中':v.selected?'已授权。变更项目授权后需重新确认。':'未授权，主控不能发起自检。');
+  set('probeState',v.testing?'正在测试':v.selected?'已经同意测试':'还没同意测试');
   const list=$('deviceList');list.replaceChildren();
+  if(!v.devices.length)line(list,'还没有电脑加入');
   for(const d of v.devices){
-    const card=document.createElement('section'),title=document.createElement('h3');
-    card.dataset.id=d.id;card.dataset.rev=d.rev;
-    title.textContent=d.name+' · '+d.id.slice(0,8);card.append(title);
-    const note=text=>{const el=document.createElement('p');el.textContent=text;card.append(el);};
-    note((d.online?'在线':'离线')+' · '+(d.policy.paused?'暂停':'可咨询')+' · '+(d.confirmed?'终端已确认':'待终端确认')+(d.version?' · v'+d.version:''));
-    const sites=d.sites?.map(routeName).join('、')||(d.sites?'无已授权站点':'站点未知');
-    const active=d.online&&d.active!=null?d.active+' 笔咨询待回执':'在途咨询未知';
-    note('指纹 '+d.fingerprint+' · '+sites+' · '+active);
-    const group=document.createElement('div');group.className='policyModels';card.append(group);
+    const card=document.createElement('div');card.className='item';card.dataset.id=d.id;
+    const text=document.createElement('div'),title=document.createElement('h3');
+    const twin=v.devices.some(x=>x!==d&&x.name===d.name);
+    title.textContent=d.name+(twin?' · '+d.id.slice(0,8):'');title.tabIndex=-1;title.id='name-'+d.id;text.append(title);
+    line(text,deviceState(d));line(text,scope(d.policy),'small');
+    if(d.job)line(text,'测试 · '+(jobs[d.job]||d.job),'small');
+    else if(d.result)line(text,'上次测试'+(d.result.ok?'通过':'未通过'),'small');
+    const buttons=document.createElement('div');buttons.className='row';
+    const open=document.createElement('button');open.textContent='设置';open.id='set-'+d.id;open.setAttribute('aria-label','设置 '+title.textContent);open.dataset.device=d.id;
+    const more=document.createElement('button');more.textContent='更多';more.id='more-'+d.id;more.setAttribute('aria-label','更多 '+title.textContent);
+    more.setAttribute('aria-haspopup','menu');more.setAttribute('aria-expanded','false');more.dataset.more=d.id;
+    buttons.append(open,more);card.append(text,buttons);list.append(card);
+  }
+  if(current==='device-page')renderDevice();
+  syncPicks();
+}
+function openDevice(id){draft={id};renderDevice();}
+function renderDevice(){
+  const d=hub.devices.find(x=>x.id===draft?.id);
+  if(!d){if(current==='device-page')up();return;}
+  // Keep unsaved ticks across a refresh, but never on top of a policy that changed meanwhile.
+  if(draft.rev!==d.rev){
+    draft={id:d.id,rev:d.rev};
+    const box=$('policyModels');box.replaceChildren();
     for(const id of ['sonnet','opus','haiku','fable']){
       const l=document.createElement('label'),c=document.createElement('input');l.className='tick';
-      c.type='checkbox';c.value=id;c.checked=d.policy.models.includes(id);l.append(c,names[id]);group.append(l);
+      c.type='checkbox';c.value=id;c.id='allow-'+id;c.checked=d.policy.models.includes(id);l.append(c,names[id]);box.append(l);
     }
-    const cap=document.createElement('select');cap.setAttribute('aria-label','最高思考强度');
-    for(const level of ['low','medium','high','xhigh','max'])cap.append(option(level,'最高 '+level));
-    cap.value=d.policy.max;card.append(cap);
-    const buttons=document.createElement('div');buttons.className='row';card.append(buttons);
-    function add(text,act,disabled){
-      const b=document.createElement('button');b.textContent=text;b.dataset.action=act;b.disabled=disabled||!v.running;buttons.append(b);
-    }
-    add('保存范围','controlPolicy',false);add(d.policy.paused?'恢复咨询':'暂停咨询','controlPause',false);
-    add('立即断开','controlCut',false);
-    add('发起自检','controlTest',!d.ready||!d.confirmed||d.policy.paused||['执行中','等待领取'].includes(d.job));
-    add('换机邀请','controlReplace',false);add('移除终端','controlRemove',false);
-    card.saved=d.policy;card.dataset.fingerprint=d.fingerprint;
-    const warning=document.createElement('p');warning.className='warn';warning.hidden=true;warning.setAttribute('role','alert');
-    card.append(warning);
-    if(d.job)note('自检 · '+d.job);
-    if(!d.online)note('当前离线，未测试。');
-    else if(!d.ready&&!d.job)note('等待目标电脑授权自检。');
-    if(d.result){
-      const failed=d.result.steps.find(x=>!x.ok);
-      const hints={'授权':'核对默认 DS 账号和测试目录授权','隔离':'检查未授权目录是否被拦截','配对':'核对主控范围、站点和登录状态','DS':'检查 DS 连接、余额及回执','Claude':'检查订阅、限额及顾问回执','PowerShell':'检查目录和本机命令执行权限','用量':'核对本次咨询的项目和用量回执'};
-      if(failed)note('检查建议 · '+hints[failed.stage]);
-      note('最近结果 · '+stamp(d.result.at)+' · '+(d.result.ok?'通过':'未通过'));
-      note(d.result.steps.map(x=>x.stage+' '+(x.ok?'通过':'失败')+' '+x.ms+'ms').join(' · '));
-    }
-    if(d.success)note('上次成功 · '+stamp(d.success));
-    list.append(card);
+    $('policyMax').value=d.policy.max;
   }
+  set('deviceName',d.name);$('savePolicy').disabled=!hub.running;
+  const box=$('deviceInfo');box.replaceChildren();
+  line(box,deviceState(d));
+  line(box,'指纹 '+d.fingerprint);line(box,'编号 '+d.id.slice(0,8)+(d.version?' · 插件版本 '+d.version:''));
+  line(box,'连接 '+siteText(d));line(box,d.online&&d.active!=null?d.active+' 次提问还在等结果':'不知道有没有正在问的');
+  const t=$('deviceTest');t.replaceChildren();
+  if(d.job)line(t,jobs[d.job]||d.job);
+  if(!d.online)line(t,'不在线，现在不能测试');
+  else if(!d.ready&&!d.job)line(t,'要先在那台电脑上同意测试');
+  if(d.result){
+    const failed=d.result.steps.find(x=>!x.ok);
+    const hints={'授权':'检查默认的 DeepSeek 账号，以及测试文件夹有没有设置好','隔离':'检查没有同意的文件夹是不是真的用不了','配对':'检查主控电脑允许的模型、服务器连接和 Claude 登录','DS':'检查 DeepSeek 能不能连上、还有没有余额','Claude':'检查 Claude 额度有没有用完、有没有回答','PowerShell':'检查文件夹还在不在、这台电脑能不能运行命令','用量':'检查这次提问有没有记到用量里'};
+    line(t,'最近结果 · '+(d.result.ok?'通过':'未通过')+' · '+stamp(d.result.at));
+    if(failed)line(t,'可以这样查 · '+hints[failed.stage]);
+    const ol=document.createElement('ul');
+    for(const x of d.result.steps){const li=document.createElement('li');li.textContent=(stages[x.stage]||x.stage)+' '+(x.ok?'通过':'失败')+'，'+x.ms+' 毫秒';ol.append(li);}
+    t.append(ol);
+  }else if(!d.job&&d.online&&d.ready)line(t,'还没测试过');
+  if(d.success)line(t,'上次成功 · '+stamp(d.success));
+  syncPicks();
 }
-async function controlAction(act,button){
+const siteText=d=>d.sites?.map(routeName).join('、')||(d.sites?'还没有能用的 Claude 连接':'不知道用哪个连接');
+function hubMenu(b){
+  const v=hub,items=[];
+  const add=(label,action,extra={})=>items.push({label,action,run:()=>perform(action,b),...extra});
+  if(v.running&&!v.direct)add('开启 Tailscale 直连','controlDirect');
+  if(v.direct||v.retryDirect)add('关闭 Tailscale 直连','controlLocal');
+  if(v.running)add('停止管理','controlStop',{danger:true});
+  openMenu(b,'更多',items);
+}
+function deviceMenu(b){
+  const d=hub.devices.find(x=>x.id===b.dataset.more);if(!d)return;
+  const off=!hub.running,title=d.name;
+  const check='指纹 '+d.fingerprint+' · 连接 '+siteText(d);
+  // id, rev and fingerprint are frozen here. If the device changes meanwhile, the hub refuses the request.
+  const arg={id:d.id,rev:d.rev,policy:d.policy,fingerprint:d.fingerprint};
+  const item=(label,action,confirm,ok)=>({label,action,disabled:off,danger:!!confirm&&action!=='controlReplace',
+    run:async()=>{if(!confirm||await ask(confirm,check,ok))await perform(action,b,arg);}});
+  const test=item('测试','controlTest');
+  test.disabled=off||!d.ready||!d.confirmed||d.policy.paused||testing(d);
+  openMenu(b,'更多 '+title,[
+    item(d.policy.paused?'恢复使用':'暂停使用','controlPause'),test,
+    item('换一台电脑','controlReplace','给「'+title+'」换一台电脑？','生成邀请码'),
+    item('立即断开','controlCut','断开并暂停「'+title+'」？','断开并暂停'),
+    item('移除','controlRemove','移除「'+title+'」？','移除')
+  ]);
+}
+async function controlAction(act,arg){
   const p={action:act.slice(7).toLowerCase()};
-  const card=button.closest('[data-rev]');
-  if(card){
-    if(['replace','remove'].includes(p.action)){
-      const warning=card.querySelector('.warn');
-      if(button.dataset.armed!=='yes'){
-        const old=button.textContent;
-        for(const b of card.querySelectorAll('button[data-armed]')){b.dataset.armed='';b.textContent=b.dataset.action==='controlReplace'?'换机邀请':b.dataset.action==='controlRemove'?'移除终端':'立即断开';}
-        button.dataset.armed='yes';button.textContent=p.action==='remove'?'确认移除':'确认生成换机邀请';
-        warning.hidden=false;
-        warning.textContent=(p.action==='remove'?'确认后立即撤销主控身份。':'新电脑确认后撤销原身份，仅继承模型与暂停策略。')+
-          '请核对上方指纹和站点。自检将取消，已发送的咨询仍可能计费。保留历史、项目文件和独立 SSH 账号。';
-        setTimeout(()=>{if(button.dataset.armed==='yes'){button.dataset.armed='';button.textContent=old;warning.hidden=true;}},12000);
-        return;
-      }
-      p.confirm=card.dataset.fingerprint;
+  if(['replace','remove','cut','test','pause','policy'].includes(p.action)){
+    if(p.action==='policy'){
+      const d=hub.devices.find(x=>x.id===draft?.id);
+      if(!d)throw Error('电脑有变化，请刷新。');
+      p.policy={paused:d.policy.paused,max:$('policyMax').value,models:[...$('policyModels').querySelectorAll('input:checked')].map(x=>x.value)};
+      if(!p.policy.models.length)throw Error('请至少选一个模型。');
+      p.id=d.id;p.rev=draft.rev;
+    }else{
+      p.id=arg.id;p.rev=arg.rev;
+      if(p.action==='pause'){p.action='policy';p.policy={...arg.policy,paused:!arg.policy.paused};}
+      if(['replace','remove'].includes(p.action))p.confirm=arg.fingerprint;
     }
-    if(p.action==='cut'&&button.dataset.armed!=='yes'){
-      button.dataset.armed='yes';button.textContent='确认断开并暂停';
-      setTimeout(()=>{button.dataset.armed='';button.textContent='立即断开';},6000);
-      return;
-    }
-    p.id=card.dataset.id;p.rev=Number(card.dataset.rev);
-    if(p.action==='pause'){p.action='policy';p.policy={...card.saved,paused:!card.saved.paused};}
-    else if(p.action==='policy')p.policy={paused:card.saved.paused,max:card.querySelector('select').value,
-      models:[...card.querySelectorAll('input:checked')].map(x=>x.value)};
   }
   if(p.action==='join'){
-    p.url=$('hubUrl').value.trim();p.name=$('managedName').value.trim();p.code=$('manageCode').value.trim();
-    $('manageCode').value='';
+    p.code=$('manageCode').value.trim();p.name=$('managedName').value.trim();
+    if(!p.name)throw wrong('managedName','请给这台电脑起个名字。');
+    if(!p.code)throw wrong('manageCode','请填邀请码。');
+    p.url=$('hubUrl').value.trim();$('manageCode').value='';shown('hubUrlRow');
   }
   if(p.action==='consent'){
-    if(!$('allowProbe').checked||!$('probeProject').value)throw Error('请选择测试项目并勾选自检授权。');
+    if(!$('allowProbe').checked||!$('probeProject').value)throw Error('请先选一个测试项目，再勾选允许测试。');
     p.key=$('probeProject').value;p.confirm=true;
   }
   if(p.action==='revoke'){p.action='consent';p.key=null;}
-  showControl(await rpc('control',p));
-  if(p.action==='remove')info('主控已撤权，原设备须重新接入。');
-  if(p.action==='replace'){info('换机邀请已生成。新机确认前，旧机继续可用。');$('hubCodeBox').scrollIntoView({block:'center'});}
-  if(p.action==='cut')info('已暂停并请求断开。已到达模型的请求仍可能产生用量。');
-  if(p.action==='policy')info('主控已保存，刷新可核对终端确认状态。');
-  if(p.action==='test')info('已请求自检。请稍后刷新查看步骤结果。');
+  const from=current,v=await rpc('control',p);
+  // An invitation that arrives after the user left the page must not stay on a hidden page.
+  if(v.code&&current!=='control')v.code='';
+  showControl(v);
+  if(from!==current)return;
+  if(v.code)focusOn($('copyHub'));
+  if(p.action==='remove'){focusOn($('devicesTitle'));info('已移除。');}
+  if(p.action==='replace')info('邀请码已生成。新电脑加入之前，旧电脑还能用。');
+  if(p.action==='cut')info('已暂停，正在断开。已经发出去的提问可能还会算用量。');
+  if(p.action==='policy')info('已保存，对方电脑收到后生效。');
+  if(p.action==='test')info('测试已开始。');
+  if(p.action==='join')info(v.bound?'已加入。':'');
+  if(p.action==='consent')info(p.key?'已同意测试。':'已经不再允许测试。');
+  if(p.action==='start')info('已开始管理。');
+  if(p.action==='stop')info('已停止管理。');
+  if(p.action==='direct')info('Tailscale 直连已开启。');
+  if(p.action==='local')info('Tailscale 直连已关闭。');
 }
-let adminSite,verified,adminPoll,adminRunning=false;
+
+/* ---------- 开通新电脑 ---------- */
+let adminSite,verified,adminPoll,adminRunning=false,adminSaid='',manualScript='';
+function readNote(id){
+  const note=$(id).value.normalize('NFC').replace(/\s/g,' ').replace(/\p{C}/gu,'').replace(/ +/g,' ').trim();
+  if(!note)throw wrong(id,'请写备注。');
+  if([...note].length>40)throw wrong(id,'备注最多 40 个字。');
+  return note;
+}
+function hideScript(){shown('manualScript',false);$('script').value='';}
+$('adminNote').oninput=hideScript;
 $('fpChecked').onchange=()=>{$('adminStart').disabled=adminRunning||!$('fpChecked').checked;};
 $('addSource').onchange=()=>shown('sourceRow',$('addSource').checked);
-function resultAdmin(r){
+let adminRevision=0,adminUser='',adminJob='';
+function clearReceipt(){
+  shown('adminResult',false);shown('issued',false);$('issuedLine').value='';
+  set('issuedPin','');set('adminProgress','');adminSaid='';
+}
+// Each fresh application invalidates both scheduled polls and requests already in flight.
+async function checkAdmin(method='adminStatus',params){
+  const revision=++adminRevision;
   clearTimeout(adminPoll);
+  let r;
+  try{r=await rpc(method,params);}
+  catch(err){if(revision===adminRevision)throw err;return;}
+  if(revision!==adminRevision)return;
+  const selected=$('pubIn').value.trim();
+  const mismatch=selected&&(!verified||r.fp!==verified||r.user!==adminUser)||
+    $('host').value&&(r.host!==$('host').value||String(r.port)!==$('port').value);
+  if(r.state!=='idle'&&(mismatch||!r.id||adminJob&&r.id!==adminJob)){
+    clearReceipt();adminRunning=false;$('fpChecked').onchange();
+    if(current==='invite')info('上一次的结果和当前申请不同，没有显示回执。请检查申请和公钥指纹。',true);
+    return;
+  }
+  if(r.id)adminJob=r.id;
   adminRunning=r.state==='running';$('fpChecked').onchange();
-  shown('adminResult');set('adminProgress',(r.user||'')+' '+(r.message||'本次运行尚无记录。'));
-  shown('issued',!!r.receipt);$('issuedLine').value=r.receipt||'';set('issuedPin',r.serverFingerprint||'');
-  if(r.state==='running')adminPoll=setTimeout(()=>rpc('adminStatus').then(resultAdmin).catch(()=>info('请点击查看本次办理结果。',true)),2200);
+  const text=((r.note?r.note+' · ':'')+(r.user||'')+' '+(r.message||'还没有开通记录。')).trim();
+  keepFocus(()=>{shown('adminResult');set('adminProgress',text);
+    shown('issued',!!r.receipt);$('issuedLine').value=r.receipt||'';set('issuedPin',r.serverFingerprint||'');},'adminStatus');
+  if(text!==adminSaid){adminSaid=text;if(current==='invite')say(text);}
+  if(adminRunning)adminPoll=setTimeout(()=>checkAdmin().catch(()=>{if(current==='invite')info('请点「查看开通结果」。',true);}),2200);
 }
 function resetAdmin(){
-  $('fpChecked').checked=false;$('fpChecked').onchange();verified='';$('addSource').checked=false;shown('sourceRow',false);$('sourceIp').value='';
-  shown('admin',false);$('script').value='';shown('adminResult',false);$('issuedLine').value='';
+  adminRevision++;clearTimeout(adminPoll);adminUser=adminJob='';adminRunning=false;clearReceipt();
+  $('fpChecked').checked=false;$('fpChecked').onchange();verified='';$('addSource').checked=false;shown('sourceRow',false);$('sourceIp').value='';$('adminNote').value='';
+  shown('admin',false);manualScript='';hideScript();
+}
+/* ---------- 已开通的电脑 ---------- */
+const openedStates={ok:'已开通',manual:'手动开通，结果未核实',added:'以前开通的',unknown:'不确定有没有开通成功'};
+function showOpened(rows){
+  const list=$('openedList');list.replaceChildren();
+  if(!rows.length)line(list,'还没有记录');
+  for(const d of [...rows].sort((a,b)=>b.at-a.at)){
+    const card=document.createElement('div');card.className='item';
+    const text=document.createElement('div'),title=document.createElement('h2');
+    title.textContent=d.note;title.tabIndex=-1;title.id='opened-'+d.user;text.append(title);
+    line(text,(openedStates[d.state]||openedStates.unknown)+' · '+(d.state==='added'?'补记于 ':'')+stamp(d.at));line(text,d.user,'small');
+    if(d.fingerprint)line(text,'公钥指纹 '+d.fingerprint,'small');
+    const edit=document.createElement('button');edit.textContent='改备注';edit.id='note-'+d.user;
+    edit.setAttribute('aria-label','改备注 '+d.note);edit.setAttribute('aria-expanded','false');
+    edit.onclick=()=>{
+      const old=$('noteForm'),again=old?.dataset.user===d.user;
+      if(old){$('note-'+old.dataset.user).setAttribute('aria-expanded','false');old.remove();}
+      if(again)return;
+      const form=document.createElement('div');form.id='noteForm';form.dataset.user=d.user;
+      const label=document.createElement('label'),input=document.createElement('input');
+      label.textContent='备注';input.type='text';input.id='newNote';input.required=true;input.autocomplete='off';input.value=d.note;label.append(input);
+      const save=document.createElement('button');save.id='saveNote';save.textContent='保存';save.dataset.action='saveNote';
+      input.onkeydown=e=>{if(e.key==='Enter'&&!e.isComposing){e.preventDefault();save.click();}if(e.key==='Escape'){e.preventDefault();edit.click();focusOn(edit);}};
+      form.append(label,save);card.after(form);edit.setAttribute('aria-expanded','true');focusOn(input);input.select();
+    };
+    card.append(text,edit);list.append(card);
+  }
 }
 function networkNote(r){
-  const tip=r.via==='TUN'?'检测到虚拟网卡。若 SSH 失败，可保留 TUN，仅排除目标服务器 IP 后重测。':
-    r.via==='UNKNOWN'?'未确认网卡，请核对路由。':'';
-  return '网卡 '+r.via+' · 网页出口 '+(r.ip==='-'?'未取得':r.ip)+'。'+tip+'网页出口仅供参考，SSH 来源以服务器记录为准。';
+  const tip=r.via==='TUN'?'你开着代理或 VPN 的虚拟网卡（TUN）。如果连不上服务器，不用关掉它，只要把服务器的 IP 设成不走代理，再检查一次。':
+    r.via==='UNKNOWN'?'没认出走的是哪种网络，请检查一下网络设置。':'';
+  return '网络类型 '+r.via+' · 对外 IP '+(r.ip==='-'?'没有查到':r.ip)+'。'+tip;
 }
+
+/* ---------- 工作台 ---------- */
 const projectErrors={
-  CANCELLED:'已取消或账号已切换。请先检查侧栏，任务可能已经创建。不会自动重试。',
-  BUSY:'已有选择窗口或确认卡，请先处理它。',
-  RATE_LIMITED:'刚刚打开过选择器，请稍等 3 秒再选。',
-  PERMISSION_DENIED:'工作区权限或当前账号可能已变化。先核对侧栏和账号，再检查 Cindy 插件更新权限。',
-  UNSUPPORTED:'此版本或环境无法从工作台选目录，请在 Cindy 桌面版手动选择。',
-  INVALID_REQUEST:'这里不能直接选择工作区，请在本机的 Cindy 新建任务时选目录。',
-  DIR_NOT_FOUND:'找不到文件夹。请检查移动硬盘或目录位置，再核对侧栏。',
-  NOT_DIRECTORY:'请选择一个可打开的本机文件夹。请先核对侧栏中的任务。',
-  HOST_NOT_READY:'Cindy 的任务服务还没准备好，请先查看侧栏，或手动选择。',
-  INTERNAL:'暂时无法确认结果。先检查选择窗口和侧栏。没有新任务时，检查 Cindy 默认模型的供应商连接，再手动选择项目和可用模型。'
+  CANCELLED:'已取消，或者账号换过了。请先看看左边的任务列表，任务可能已经建好了。',
+  BUSY:'已有选择窗口开着，请先处理它。',
+  RATE_LIMITED:'点得太快了，请等 3 秒再选。',
+  PERMISSION_DENIED:'没有「工作区」权限，或者账号换过了。请先看看左边的任务列表和现在的账号，再到 Cindy 的插件页检查这个权限。',
+  UNSUPPORTED:'这里不能选文件夹，请在电脑上的 Cindy 里手动选。',
+  INVALID_REQUEST:'这里不能直接选文件夹，请在这台电脑的 Cindy 里新建任务时选。',
+  DIR_NOT_FOUND:'找不到文件夹。请检查移动硬盘有没有插好、文件夹有没有挪走，再看看左边的任务列表。',
+  NOT_DIRECTORY:'请选一个能打开的文件夹。也先看看左边的任务列表。',
+  HOST_NOT_READY:'Cindy 还没准备好。请先看看左边的任务列表，或者手动选。',
+  INTERNAL:'不知道有没有做成。请先看看选择窗口和左边的任务列表。没有新任务的话，到 Cindy 设置的「模型供应商」检查默认模型能不能用，再手动选项目。'
 };
 let folderPending=false,projectView=0;
 function clearProject(){
   projectView++;lateWorkspace=null;
-  for(const id of ['projectResult','joinProjectResult']){$(id).replaceChildren();shown(id,false);}
+  $('projectResult').replaceChildren();shown('projectResult',false);
   shown('projectHint',false);$('projectPath').value='';
 }
-function projectFeedback(id,r){
-  const root=$(id),created=r?.state==='created',reused=r?.state==='reused';
+function projectFeedback(r){
+  const root=$('projectResult'),created=r?.state==='created',reused=r?.state==='reused';
   // An accidental second click must not erase the task we just found.
   if(!root.hidden&&r?.state==='RATE_LIMITED'){info(projectErrors.RATE_LIMITED);return;}
-  root.replaceChildren();root.classList.toggle('warn',!created&&r?.state!=='CANCELLED');
-  function line(tag,value,style){
-    const el=document.createElement(tag);el.textContent=value;if(style)el.className=style;root.append(el);
-  }
+  // Finding the existing task is a success. Only results that need checking use the warning colour.
+  root.replaceChildren();root.classList.toggle('warn',!created&&!reused&&!['CANCELLED','BUSY','RATE_LIMITED'].includes(r?.state));
+  root.classList.toggle('found',reused);
+  const add=(tag,value,style)=>{const el=document.createElement(tag);el.textContent=value;if(style)el.className=style;root.append(el);};
   if(created||reused){
-    line('strong',created?'已在侧栏新建空任务':'找到已有任务，未自动跳转');
-    if(created){
-      line('p','请在侧栏打开「本机项目任务」，也可能在「对话」分组。发送前在输入框右下角确认模型为「DS 智能协作」。');
-    }else{
-      line('p','先在侧栏的项目或「对话」分组找最近的任务。旧任务可能使用其他工作副本或模型，请核对分支、历史和模型。做新事情请新建任务。');
-    }
-    line('p',(r.name?'所选文件夹「'+r.name+'」。':'')+'点任务输入框下方的目录名，用文件管理器核对实际工作目录。','small');
-  }else{
-    line('p',Object.hasOwn(projectErrors,r?.state)?projectErrors[r.state]:projectErrors.INTERNAL);
-    if(!['CANCELLED','BUSY','RATE_LIMITED'].includes(r?.state))
-      line('p','手动选择时，在「新建」页或原草稿上方点「对话」或项目名，选已有项目。若需添加，点「新建项目」，首次使用点「继续新建项目」，再点「选择已有文件夹」。','small');
-  }
-  shown(id);
+    add('h3',created?'已经建好一个空任务，在左边的任务列表里':'找到以前的任务，没有自动打开');
+    if(r.name)add('p','文件夹「'+r.name+'」');
+    add('p',created?'任务叫「本机项目任务」，也可能在「对话」分组里。发送前看一下，模型要选「Claude 远程」。':
+      '在左边的项目或「对话」分组里。它用的可能是项目的另一份副本，请看看文件夹位置、分支和模型对不对。要做新的事，请新建任务。');
+  }else add('p',Object.hasOwn(projectErrors,r?.state)?projectErrors[r.state]:projectErrors.INTERNAL);
+  shown('projectResult');say([...root.children].map(x=>x.textContent).join('。'));
 }
-async function openProject(button){
-  const id=button.id==='joinOpenProject'?'joinProjectResult':'projectResult';
+async function openProject(){
   const view=++projectView;
   shown('projectHint',false);$('projectPath').value='';
-  const display=r=>{if(view===projectView)projectFeedback(id,r);};
+  const display=r=>{if(view===projectView)projectFeedback(r);};
   try{display(await rpc('ensureProject',{},display));}
   catch{display({state:'INTERNAL'});}
 }
-async function action(act,button){
-  if(act==='ensureProject')return openProject(button);
+
+/* ---------- 操作 ---------- */
+async function action(act,button,arg){
+  if(act==='ensureProject')return openProject();
   if(act==='chooseProject'){
     const view=projectView;
     const r=await rpc(act);
     if(view!==projectView)return;
-    if(r.cancelled){info('已取消路径查找，未切换任务。');return;}
-    $('projectPath').value=r.path;shown('projectHint');info('已找到路径。如需复制，请点「复制路径」。');return;
+    if(r.cancelled){info('已取消，什么都没改。');return;}
+    $('projectPath').value=r.path;shown('projectHint');info('已找到位置。');focusOn($('copyPath'));return;
   }
-  if(act?.startsWith('control'))return controlAction(act,button);
+  if(act?.startsWith('control'))return controlAction(act,arg);
   if(['saveQuota','undoQuota','saveWeights','resetWeights'].includes(act)){
     const q=meter.quota;
     let params;
     if(act==='saveQuota'){
-      if(!$('qPercent').value||!$('qReset').value)throw Error('请填写已用比例和重置时间。');
-      params={action:'record',used:$('qPercent').valueAsNumber,reset:Date.parse($('qReset').value),
-        ts:$('qAt').value?Date.parse($('qAt').value):Date.now(),clean:$('qClean').checked};
+      const used=readNumber($('qPercent').value),reset=readTime($('qReset').value),ts=$('qAt').value.trim()?readTime($('qAt').value):Date.now();
+      if(!(used>=0&&used<=100))throw wrong('qPercent','已用百分之几要填 0 到 100 的数字。');
+      if(Number.isNaN(reset))throw wrong('qReset','重置时间的格式不对。');
+      if(Number.isNaN(ts))throw wrong('qAt','查看时间的格式不对。');
+      params={action:'record',used,reset,ts,clean:$('qClean').checked};
     }else if(act==='undoQuota')params={action:'undo',ts:q.latest.ts};
-    else params={action:'weights',weights:act==='resetWeights'?q.defaults:
-      Object.fromEntries(Object.keys(q.weights).map(k=>[k,$('weight-'+k).valueAsNumber]))};
-    updateReport(await rpc('quota',params));
+    else if(act==='resetWeights')params={action:'weights',weights:q.defaults};
+    else{
+      const weights={};
+      for(const k of Object.keys(q.weights)){
+        const n=readNumber($('weight-'+k).value);
+        if(!(n>=0.01&&n<=100))throw wrong('weight-'+k,weightTitles[k]+'要填 0.01 到 100 的数字。');
+        weights[k]=n;
+      }
+      params={action:'weights',weights};
+    }
+    const data=await rpc('quota',params);keepFocus(()=>updateReport(data),button.id);
     $('qPercent').value='';$('qAt').value='';
-    info(act==='undoQuota'?'已撤销最近一次读数。':params.action==='weights'?'已更新估算权重。':'已保存账户读数。');return;
+    info(act==='undoQuota'?'已撤销最近一次填写。':params.action==='weights'?'比例已保存。':'已保存。');return;
   }
   if(act==='importReport'){
-    updateReport(await rpc('importReport',{snapshot:$('incoming').value.trim()}));
-    $('incoming').value='';$('device').value='all';renderReport();info('已更新该设备的本周快照。');return;
+    const snapshot=$('incoming').value.trim();
+    if(!snapshot)throw wrong('incoming','请先粘贴其他电脑的用量。');
+    updateReport(await rpc('importReport',{snapshot}));
+    $('incoming').value='';$('device').value='all';syncPicks();renderReport();info('已导入。');return;
   }
   if(act==='refresh'){
     const hadPicker=folderPending||!!lateWorkspace;
     clearProject();
-    if(current==='control')return controlAction('controlView',button);
-    await refresh();
-    if(current==='usage')updateReport(await rpc('report'));
-    info(hadPicker?'已刷新本机状态。旧的选择结果不会再显示，请先核对原窗口和侧栏。':'已刷新本机状态。');return;
+    if((parents[current]||current)==='control'){await controlAction('controlView');info('已刷新。');return;}
+    if(current==='opened'){const r=await rpc('adminDevices');keepFocus(()=>showOpened(r.devices));info('已刷新。');return;}
+    if(current==='ssh'&&!await refreshSSH())return;
+    if(!await refresh())return;
+    if((parents[current]||current)==='usage'){const r=await rpc('report');keepFocus(()=>updateReport(r));}
+    info(hadPicker?'已刷新。刚才选文件夹的结果不会再显示，请看看原来的窗口和左边的任务列表。':'已刷新。');return;
   }
   if(act==='settings'){
     const r=await fetch('/harnesses/open-settings',{method:'POST',body:JSON.stringify({id:'ds-router'})});
-    if(!r.ok)throw Error('请打开 Cindy 设置 → 模型供应商 → DS 智能协作。');
+    if(!r.ok)throw Error('没能自动打开。请到 Cindy 设置的「模型供应商」里找「Claude 远程」。');
     return;
   }
   if(act==='dsCheck'){
     const account=$('account').value;
-    if(!account)throw Error('请先在「管理 API 账号」中添加账号，然后刷新。');
-    const r=await rpc(act,{account});if(!r.models.length)throw Error('账号没有开放当前支持的模型。');
-    badge('ready','连接正常',true);info('已连接 '+r.models.join(' / ')+'。');return;
+    if(!account)throw Error('请先点「管理 DeepSeek 账号」添加账号，再点「刷新」。');
+    const r=await rpc(act,{account});if(!r.models.length)throw Error('这个账号里没有能用的模型。');
+    set('ready','可以用 · '+r.models.join('、'));info('DeepSeek 可以用。');return;
   }
-  if(act==='sshRefresh'){await refreshSSH();return;}
   if(act==='check'||act==='old'||act==='sshCheck'){
     const site=act==='old'?'irvine':act==='sshCheck'?'ssh':$('site').value;
     const prevModel=checked===site?$('model').value:'';
     if(act==='check')resetModels(true);
+    const checkView=projectView,checkRevision=grantRevision;
     const r=await rpc('check',{site});
+    if(act==='check'&&(checkView!==projectView||checkRevision!==grantRevision))return;
     const msg=r.note+' '+r.models.map(m=>names[m.id]).join(' / ');
     if(act==='old')set('oldState',msg);
     if(act==='sshCheck')set('sshResult',msg);
@@ -496,123 +824,179 @@ async function action(act,button){
       }));
       if(prevModel&&r.models.some(m=>m.id===prevModel))$('model').value=prevModel;
       chooseRole();
-      $('model').disabled=false;$('pick').disabled=!$('account').value;
+      shown('grantOptions');$('loadModels').classList.remove('primary');$('pick').disabled=!$('account').value;
     }
-    info(msg);return;
+    info(act==='check'?'Claude 可以用。':msg);return;
   }
   if(act==='pick'){
-    if(checked!==$('site').value)throw Error('请先核对连接。');
+    if(checked!==$('site').value)throw Error('请先检查 Claude 能不能用。');
     const cfg={site:checked,ccRole:$('ccRole').value,account:$('account').value,model:$('model').value,includeSubdirs:$('includeSubdirs').checked};
     clearChoice();
     const view=projectView;
     const r=await rpc('pick',{account:cfg.account});
     if(view!==projectView)return;
-    if(checked!==cfg.site||cfg.site!==$('site').value||cfg.account!==$('account').value||cfg.model!==$('model').value||cfg.ccRole!==$('ccRole').value||cfg.includeSubdirs!==$('includeSubdirs').checked)throw Error('配置已变化，请重新核对后选择协作目录。');
-    if(r.cancelled){clearChoice();info('已取消选择，没有新增授权。');return;}
+    if(checked!==cfg.site||cfg.site!==$('site').value||cfg.account!==$('account').value||cfg.model!==$('model').value||cfg.ccRole!==$('ccRole').value||cfg.includeSubdirs!==$('includeSubdirs').checked)throw Error('设置改过了，请重新选择文件夹。');
+    if(r.cancelled){clearChoice();info('已取消，什么都没改。');return;}
     choice={...cfg,ticket:r.ticket};
-    set('choice',r.path);set('policy',roleNote(cfg.ccRole)+'将允许'+(cfg.includeSubdirs?'这个项目及其子目录':'仅这个项目')+'向 '+routeName(cfg.site)+' '+names[cfg.model]+' 发送任务所需原文。每日不限次，服务商用量照常计算。');
-    shown('inheritChoice',!!r.parent);
-    if(r.parent)set('inheritNote',roleNote(r.parent.ccRole)+'也可移除此项目的单独设置，沿用上级 '+r.parent.name+' 的 '+routeName(r.parent.site)+' '+names[r.parent.model]+'。'+(r.parent.literature&&!r.parent.ccRole?'保留上级原有调研授权。':''));
-    shown('consent');return;
+    set('choice',r.path);set('policy',roleNote(cfg.ccRole)+'同意后，'+(cfg.includeSubdirs?'这个文件夹和里面的子文件夹':'只有这个文件夹')+'可以通过'+routeName(cfg.site)+'使用 Claude '+names[cfg.model]+'，任务需要的内容会原样发过去。次数不限，用量和费用照算。');
+    shown('inheritChoice',!!r.parent);shown('inheritNote',!!r.parent);
+    if(r.parent)set('inheritNote','也可以不单独设置，直接用上一层文件夹 '+r.parent.name+' 的设置：'+routeName(r.parent.site)+'，Claude '+names[r.parent.model]+'。'+roleNote(r.parent.ccRole)+(r.parent.literature&&!r.parent.ccRole?'上一层原来允许的查资料也保留。':''));
+    shown('consent');focusOn($('consentTitle'));return;
   }
-  if(act==='cancelGrant'){clearChoice();return;}
+  if(act==='cancelGrant'){clearChoice();focusOn($('pick'));return;}
   if(act==='grant'||act==='inherit'){
     if(!choice)throw Error('请先选择项目。');
-    const p=choice;clearChoice();const r=await rpc('grant',{...p,inherit:act==='inherit'});
+    const p=choice;clearChoice();
+    const view=projectView,revision=grantRevision,request=++usageRequest;
+    let r;
+    try{r=await rpc('grant',{...p,inherit:act==='inherit'});}
+    catch(err){if(view===projectView&&revision===grantRevision)throw err;return;}
+    if(!usage(r.usage,request))return;
+    if(view!==projectView||revision!==grantRevision||current!=='grantEdit')return;
     $('includeSubdirs').checked=false;$('ccRole').value=$('site').value==='ssh'?'lead':'text';chooseRole();
-
-    usage(r.usage);info(act==='inherit'?'已改用上级授权，发送「顾问状态」即可核对。':'已授权。回到这个项目的 DS 任务即可使用。');return;
+    up();
+    info(act==='inherit'?'已改用上一层文件夹的设置。':'设置好了。');return;
   }
-  if(act==='revoke'){const r=await rpc(act,{key:button.dataset.key});usage(r.usage);info('已撤销，后续咨询将停下。');return;}
+  if(act==='revoke'){
+    const request=++usageRequest,view=projectView;
+    const r=await rpc(act,{key:button.dataset.key});
+    if(!usage(r.usage,request)||view!==projectView||current!=='grant')return;
+    focusOn($('grantsTitle'));
+    info(r.revoked===false?'列表有变化，已更新。请核对当前授权。':'已取消授权。',r.revoked===false);return;
+  }
   if(act==='adminCheck'){
     const site=adminSite;
-    if(!site?.address)throw Error('请先载入管理端。');
-    set('laneInfo','正在核对隧道、主机指纹和 sudo，不会创建账号。');
-    const r=await rpc(act,{host:site.address,port:site.port,transport:site.transport});
-    if(site===adminSite)set('laneInfo',r.message);
+    if(!site?.address)throw Error('请先读取管理设置。');
+    set('laneInfo','正在检查能不能连上、是不是那台服务器、有没有管理权限。不会开通账号。');
+    let r;
+    try{r=await rpc(act,{host:site.address,port:site.port,transport:site.transport});}
+    catch(err){if(site===adminSite)set('laneInfo','检查没有完成');throw err;}
+    if(site===adminSite){set('laneInfo',r.message);badge('lane',laneName()+(r.ok?' · 检查通过':' · 检查未通过'),r.ok);if(current==='invite')say(r.message);}
     return;
   }
   if(act==='adminProfile'){
-    adminSite=await rpc(act);
-    if(!adminSite.address)throw Error('本机未配置管理员，请先运行管理端配置脚本。普通新机无需配置。');
-    set('lane',adminSite.transport==='iap'?'Google IAP':'公网直连');
-    set('laneInfo',(adminSite.vm||adminSite.address)+' · 已载入，尚未检测。'+(adminSite.transport==='iap'?'IAP 失败时停止，不走公网。':'主控出口需已在白名单内。'));
+    const site=await rpc(act);adminSite=site;
+    if(!adminSite.address)throw Error('这台电脑还没设置成管理电脑，请先运行管理员包里的 Start.cmd。只是想连接服务器的话，不用管这一页。');
+    badge('lane',laneName()+' · 还没检查',false);
+    set('laneInfo',(adminSite.vm||adminSite.address)+' · '+(adminSite.transport==='iap'?'Google IAP 连不上就停下，不会改成直接连接。':'这台电脑的 IP 要先在服务器的允许名单里。'));
     shown('adminCheck');
     $('host').value=adminSite.address;$('port').value=adminSite.port;resetAdmin();shown('invitation',false);act='makeInvite';
   }
-  if(act==='adminStatus'){resultAdmin(await rpc(act));return;}
+  if(act==='adminStatus')return checkAdmin();
+  if(act==='copyScript'){
+    const key=$('pubIn').value,fp=verified,note=readNote('adminNote'),script=manualScript;
+    if(!fp||!script)throw Error('请先检查申请。');
+    await rpc('adminNote',{key,note,state:'manual'});
+    // 等待保存时，可能已切换申请、修改备注或离开页面。
+    if(current!=='invite'||verified!==fp||$('pubIn').value!==key||script!==manualScript||readNote('adminNote')!==note)return;
+    $('script').value=script;shown('manualScript');await copy('script',button);return;
+  }
   if(act==='adminStart'){
-    if(!$('fpChecked').checked||!verified||!adminSite?.address)throw Error('请先载入管理端并核对申请。');
+    if(!$('fpChecked').checked||!verified||!adminSite?.address)throw Error('请先读取管理设置，检查申请，再勾选指纹已经对过。');
+    const note=readNote('adminNote');
     const ip=$('addSource').checked?$('sourceIp').value.trim():'';
-    if($('addSource').checked&&!ip)throw Error('请核对并输入 SSH 出口 IPv4。');
-    resultAdmin(await rpc(act,{publicKey:$('pubIn').value,host:$('host').value,port:$('port').value,fp:verified,ip,transport:adminSite.transport}));return;
+    if($('addSource').checked&&!ip)throw wrong('sourceIp','请填要放行的 IP 地址。');
+    adminJob='';clearReceipt();$('adminStatus').disabled=true;
+    try{await checkAdmin(act,{publicKey:$('pubIn').value,host:$('host').value,port:$('port').value,fp:verified,ip,note,transport:adminSite.transport});}
+    finally{$('adminStatus').disabled=false;}
+    return;
+  }
+  if(act==='saveNote'){
+    const note=readNote('newNote'),user=$('noteForm').dataset.user;
+    const r=await rpc('adminNote',{key:user,note});showOpened(r.devices);focusOn($('note-'+user));info('已保存。');return;
+  }
+  if(act==='addNote'){
+    const key=$('oldKey').value.trim();
+    if(!key)throw wrong('oldKey','请填公钥或账号名。');const note=readNote('oldNote');
+    const r=await rpc('adminNote',{key,note});$('oldKey').value=$('oldNote').value='';showOpened(r.devices);focusOn($('opened-'+r.user));info('已保存。');return;
   }
   if(act==='newRequest'){
     const before=pairState;shown('requestBox',false);$('requestOut').value='';
     const r=await rpc(act);
-    if(before!==pairState||r.line!==['CINDY-REQUEST',before.address,before.port,r.via,r.ip,before.publicKey].join(' '))throw Error('申请已变化，请刷新重试。');
-    $('requestOut').value=r.line;set('networkHint',networkNote(r));shown('requestBox');return;
+    if(before!==pairState||r.line!==['CINDY-REQUEST',before.address,before.port,r.via,r.ip,before.publicKey].join(' '))throw Error('申请内容变了，请刷新再试。');
+    $('requestOut').value=r.line;set('networkHint',networkNote(r));shown('requestBox');focusOn($('copyRequest'));return;
   }
   if(act==='reuseHost'){
-    if(!pairState.ready)throw Error('请先核对本机配对。');
+    if(!pairState.ready)throw Error('请先把这台电脑连好。');
     $('host').value=pairState.address;$('port').value=pairState.port;resetAdmin();shown('invitation',false);act='makeInvite';
   }
   if(act==='makeInvite'||act==='provision'){
     const host=$('host').value,port=$('port').value,publicKey=$('pubIn').value;
     if(act==='provision')resetAdmin();
+    const revision=adminRevision;
     const r=await rpc(act,act==='makeInvite'?{host,port}:{publicKey,host,port});
     if(host!==$('host').value||port!==$('port').value)return;
-    if(act==='makeInvite'){$('inviteOut').value=r.invite;shown('invitation');return;}
-    if(publicKey!==$('pubIn').value)return;
-    set('adminInfo',r.user+'　'+r.keyFingerprint);$('script').value=r.script;shown('adminRequest',!!r.address);
-    if(r.address){
-      set('adminNetwork',r.address+' · '+r.port+'。'+networkNote(r));
-    }
-    $('script').closest('details').open=!adminSite;
-    verified=r.keyFingerprint;
+    if(act==='makeInvite'){$('inviteOut').value=r.invite;shown('invitation');focusOn($('copyInvite'));return;}
+    if(revision!==adminRevision||publicKey!==$('pubIn').value)return;
+    set('adminInfo',r.user+'　公钥指纹　'+r.keyFingerprint);manualScript=r.script;shown('adminRequest',!!r.address);
+    if(r.address)set('adminNetwork',r.address+' · '+r.port+'。'+networkNote(r));
+    $('manualAdmin').open=!adminSite;
+    verified=r.keyFingerprint;adminUser=r.user;
     shown('directAdmin',adminSite?.address===host&&String(adminSite.port)===port);
     shown('cloudChoice',!!adminSite?.cloud);
     if(r.ip&&r.ip!=='-'&&['WLAN','LAN'].includes(r.via))$('sourceIp').value=r.ip;
-    shown('admin');return;
+    shown('admin');focusOn($('adminTitle'));
+    // 以前开通过的，把备注带出来。
+    const known=await rpc('adminDevices').catch(()=>null);
+    if(revision===adminRevision&&verified===r.keyFingerprint&&adminUser===r.user&&!$('adminNote').value)$('adminNote').value=known?.devices.find(x=>x.user===r.user)?.note||'';
+    return;
   }
   if(act==='inspectInvite'){
     const invite=$('inviteLine').value.trim();const r=await rpc(act,{invite});if(invite!==$('inviteLine').value.trim())return;
-    preview={...r,invite};set('pairInfo','核对后将在本机生成独立密钥。目标为 '+r.address+'，端口 '+r.port+'。');shown('pairFields');return;
+    preview={...r,invite};set('pairInfo','服务器 '+r.address+' · 端口 '+r.port);shown('pairFields');focusOn($('pair'));return;
   }
   if(act==='inspectReply'){
     const receipt=$('receipt').value.trim();
     const r=await rpc(act,{receipt});if(receipt!==$('receipt').value.trim())return;
-    clearPin();hostPin=r.serverFingerprint;set('serverFp','管理端主机指纹　'+hostPin);shown('confirmFields');return;
+    clearPin();hostPin=r.serverFingerprint;set('serverFp','回执里的服务器指纹　'+hostPin);shown('confirmFields');focusOn($('trust'));return;
   }
   if(act==='finish'||act==='pair'||act==='node-install'){
-    if(act==='finish'&&(!hostPin||!$('trust').checked))throw Error('请先确认主机指纹。');
-    if(act==='pair'&&!preview)throw Error('请先核对邀请。');
+    if(act==='finish'&&(!hostPin||!$('trust').checked))throw Error('请先和管理员对过服务器指纹，再勾选。');
+    if(act==='pair'&&!preview)throw Error('请先检查邀请码里的地址。');
     const params=act==='finish'?{expected:hostPin,receipt:$('receipt').value.trim(),renewLogin:$('renewLogin').checked}:act==='pair'?{invite:preview.invite}:{};
-    renderSSH(await rpc(act,params));return;
+    await updateSSH(act,params);return;
   }
 }
-document.addEventListener('click',async e=>{
-  const b=e.target.closest('button');if(!b||b.disabled||b.getAttribute('aria-busy')==='true')return;
-  if(b.dataset.tab){tab(b.dataset.tab);if(b.id==='toGrant'){$('site').value='ssh';resetModels();}if(current==='control')try{showControl(await rpc('control',{action:'view'}));}catch(err){info(err.message,true);}if(current==='usage')try{updateReport(await rpc('report'));}catch(err){info(err.message,true);}return;}
-  if(b.dataset.view){side(b.dataset.view);return;}
-  if(b.dataset.copy){await copy(b.dataset.copy);return;}
-  const selecting=pickers.has(b.dataset.action);
+const laneName=()=>adminSite.transport==='iap'?'Google IAP':'直接连接';
+async function perform(act,b,arg){
+  if(b.disabled||b.getAttribute('aria-busy')==='true')return;
+  const selecting=pickers.has(act);
   if(selecting){
     if(folderPending){info('请先处理已打开的选择窗口。');return;}
-    if(lateWorkspace){info('上次选择仍待确认，请先看原窗口和侧栏。若窗口已关闭，请点「刷新」核对后再选。');return;}
+    if(lateWorkspace){info('上次选的还没有结果，请先看看原来的窗口和左边的任务列表。窗口已经关了的话，请点「刷新」再选。');return;}
     folderPending=true;
-    if(b.dataset.action!=='ensureProject')clearProject();
+    if(act!=='ensureProject')clearProject();
   }
-  const view=projectView;
+  const view=projectView,page=current;
   info('');const label=b.querySelector('[data-label]')||b,old=label.textContent;b.setAttribute('aria-busy','true');
   const later=setTimeout(()=>{label.textContent='等待中…';},350);
-  try{await action(b.dataset.action,b);}
+  const slow=selecting?0:setTimeout(()=>say('请稍候'),1200);
+  try{await action(act,b,arg);}
   catch(err){if(!selecting||view===projectView)info(err.message,true);}
   finally{
     if(selecting)folderPending=false;
-    clearTimeout(later);if(label.textContent==='等待中…')label.textContent=old;b.removeAttribute('aria-busy');
+    clearTimeout(later);clearTimeout(slow);if(label.textContent==='等待中…')label.textContent=old;b.removeAttribute('aria-busy');
+    // The pressed button may be gone by now. Stay on the page instead of falling back to the document.
+    if(page===current&&!visible(document.activeElement))focusOn(visible(b)?b:current==='ssh'?$('sshTitle'):heading());
   }
+}
+document.addEventListener('click',e=>{
+  const b=e.target.closest('button');if(!b||b.disabled||b.getAttribute('aria-busy')==='true')return;
+  const d=b.dataset;
+  if(d.tab){if(d.tab===current){focusOn(heading());load(current);}else go(d.tab);return;}
+  if(d.go){go(d.go);return;}
+  if(d.device){go('device-page',d.device);return;}
+  if('back'in d){up();return;}
+  if(d.more){deviceMenu(b);return;}
+  if(b.id==='hubMore'){hubMenu(b);return;}
+  if(d.local==='relogin'){
+    const open=b.getAttribute('aria-expanded')!=='true';
+    b.setAttribute('aria-expanded',String(open));shown('confirmFields',open);if(open)focusOn($('trust'));return;
+  }
+  if(d.copy){copy(d.copy,b);return;}
+  if(d.action)perform(d.action,b);
 });
+for(const [id,note] of [['pair','pairInfo'],['trust','serverFp'],['copyRequest','networkHint'],['fpChecked','adminInfo'],['copyPath','projectPath']])$(id).setAttribute('aria-describedby',note);
 $('trust').onchange=()=>{$('finish').disabled=!$('trust').checked;};
 $('inviteLine').oninput=()=>{preview=null;shown('pairFields',false);};
 $('receipt').oninput=clearPin;
@@ -623,4 +1007,6 @@ $('model').onchange=clearChoice;
 $('includeSubdirs').onchange=clearChoice;
 $('host').oninput=$('port').oninput=()=>{shown('invitation',false);$('inviteOut').value='';resetAdmin();};
 $('pubIn').oninput=resetAdmin;
-refresh().catch(e=>{badge('ready','未连接',false);info(e.message,true);});
+$('manageCode').oninput=()=>shown('hubUrlRow',!$('manageCode').value.trim().startsWith('DS6.'));
+syncPicks();focusOn(heading());
+refresh(true).catch(e=>{set('ready','没连上');info(e.message,true);});
